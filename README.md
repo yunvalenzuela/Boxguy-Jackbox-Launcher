@@ -1,44 +1,72 @@
-# Boxguy Launcher for The Jackbox Party Pack
+<div align="center">
+  <img src="docs/screenshots/boxguy.png" alt="Boxguy Launcher Logo" width="150" />
+  <h1>Boxguy Launcher for The Jackbox Party Pack</h1>
+  <p><strong>Boxguy: an unofficial launcher for Jackbox Party Packs and standalone Jackbox games. Launch any game directly, filter by player count, controller support.</strong></p>
 
-**Boxguy: an unofficial launcher for Jackbox Party Packs and standalone Jackbox games. Launch any game directly, filter by player count, controller support.**
+  <p>
+    <a href="https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher/releases">
+      <img src="https://img.shields.io/github/v/release/yunvalenzuela/Boxguy-Jackbox-Launcher?style=for-the-badge&label=Download&color=2EA44F" alt="Latest Release" />
+    </a>
+    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10/11" />
+    <img src="https://img.shields.io/badge/.NET-Framework%204.5%2B-512BD4?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET Framework 4.5+" />
+    <img src="https://img.shields.io/badge/Install-Portable%20Single%20EXE-F59E0B?style=for-the-badge" alt="Portable Single EXE" />
+  </p>
+
+  <p>
+    <a href="#getting-started">Getting Started</a> &bull;
+    <a href="#a-quick-tour">Quick Tour</a> &bull;
+    <a href="#controls">Controls</a> &bull;
+    <a href="#technical-details--building">Build from Source</a> &bull;
+    <a href="#why-this-exists-when-the-megapicker-does">Why This Exists</a>
+  </p>
+
+  <br />
+
+  <img src="docs/screenshots/hero.gif" alt="The Games view with the Good for tonight row" />
+</div>
+
+<br />
 
 Boxguy is a small fan-made launcher that puts every Jackbox Party Pack and standalone Jackbox game you have installed into one place, so you can jump straight into the game you want instead of opening a pack and scrolling its menu. Made for myself and as a .NET / C# learning project, so it is not trying to replace the official Megapicker (see [why this exists](#why-this-exists-when-the-megapicker-does)).
 
+> [!TIP]
 > **Fully portable.** One exe, no installer. Drop it next to your games (on your PC, an external drive or a USB stick) and run it. It finds the games around it and keeps its settings in a `data` folder beside itself.
 
+> [!NOTE]
 > **Not affiliated with or endorsed by Jackbox Games.** This is a non-commercial hobby project made for fun. It contains no game files: you need your own installed copies of the games.
 
-![The Games view with the Good for tonight row](docs/screenshots/hero.gif)
+## Highlights
 
-## Features
+| Feature | What it does |
+| :--- | :--- |
+| **One library for everything** | All your packs and standalone games (*Drawful 2*, *Quiplash*, *Fibbage XL*, *Fakin It XL*, *Survey Scramble*, *Trivia Murder Party 3*, the *YOU DON'T KNOW JACK* volumes and more) in one grid. |
+| **Launch straight into a game** | Pick *Quiplash 3* and it starts *Quiplash 3*, not the Party Pack 7 menu. |
+| **Game night filters** | Filter by player count, categories (drawing, trivia, deception, writing, sound and more), Favorites, Recent, or sort by popularity, pack, category or name. |
+| **Smart picks** | **Good for tonight** curates five fresh picks on launch matching your player count; **Surprise me** spins through the tiles and picks for you. |
+| **Finds your games by itself** | Scans Steam libraries and nearby folders automatically, notices new installs while open, and queues anything unsure for confirmation. |
+| **Add anything** | Add any pack, game, or program by hand with a custom cover, description, categories, player count and length. |
+| **Controller & screen ready** | Xbox and PlayStation button prompts, full navigation, and an on-screen keyboard. Resizable for wide, ultrawide and portrait screens. |
+| **Portable, single file** | One exe, nothing to install, nothing written to the registry. Your settings travel with it in a `data` folder next to it. |
 
-- **One library for everything.** All your packs and standalone games (Drawful 2, Quiplash, Fibbage XL, Fakin It XL, Survey Scramble, Trivia Murder Party 3, the YOU DON'T KNOW JACK volumes and more) in one grid.
-- **Launch straight into a game.** Pick Quiplash 3 and it starts Quiplash 3, not the Party Pack 7 menu.
-- **Packs view and Games view.** Browse by pack, or see every single game at once.
-- **Filters that matter on game night.**
-  - Player count (only games that fit how many people are in the room)
-  - Categories: drawing, trivia, deception, writing, sound and more
-  - Sort by popularity, pack, category or name
-  - Favorites and Recent
-- **Good for tonight.** A row of five picks at the top of the Games view. The picks fit your player count, skip what you played lately, lean towards well-liked games and change every time you open the launcher. Turn it on in **Settings > General**.
-- **Surprise me.** Cannot decide? Let it pick.
-- **Finds your games by itself.** It scans Steam libraries and the folders next to the launcher, and notices new installs while it is open. Anything it is unsure about waits for you to confirm.
-- **Works with or without Steam.** Steam installs are found on their own, and copies that do not use Steam work too: point it at the folder they are installed in.
-- **Add anything.** Add a pack or game by hand, give it a cover, a description, categories, player count and length.
-- **Controller support.** Xbox and PlayStation button prompts, full navigation, an on-screen keyboard.
-- **Any screen.** Windowed or full screen, resizable, works on wide, ultrawide and portrait screens.
-- **Portable, single file.** One exe, nothing to install. It runs on its own wherever your games are, and your settings travel with it in a `data` folder next to it.
+## Getting started
+
+**Requirements:** Windows 10 or 11 (64-bit recommended), .NET Framework 4.5 or newer (already included in Windows 10 and 11), and your own installed copies of the Jackbox games.
+
+1. Download `Boxguy Launcher for Jackbox.exe` from the [**Releases**](https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher/releases) page.
+2. Put it anywhere you like. It works best in the same folder as your games, but it also finds Steam installs on its own.
+3. Run it. Your packs should show up within a few seconds.
+4. If something is missing, open **Settings > Library** and add it, or point **Games folder** in **Settings > General** at where your games live.
 
 ## A quick tour
 
 ### Every game in one place
 Switch between **Packs** (one tile per pack) and **Games** (every game from every pack). Standalone games sit right beside the packs.
 
-| Packs view |
-| :---: |
-| ![Packs view](docs/screenshots/packs-view.gif) |
-| **Games view** |
-| ![Games view](docs/screenshots/games-view.gif) |
+#### Packs view
+![Packs view](docs/screenshots/packs-view.gif)
+
+#### Games view
+![Games view](docs/screenshots/games-view.gif)
 
 ### Straight into the game
 Open a pack and pick a game from its list. The launcher starts the pack right into that game, skipping the pack menu.
@@ -46,7 +74,7 @@ Open a pack and pick a game from its list. The launcher starts the pack right in
 ![A pack page with its game list](docs/screenshots/pack-page.gif)
 
 ### Good for tonight
-Five picks at the top of the Games view, chosen for your player count and changed every time you open the launcher. Off by default: turn it on in Settings.
+A row of five picks at the top of the Games view. The picks fit your player count, skip what you played lately, lean towards well-liked games and change every time you open the launcher. *(Off by default: turn it on in **Settings > General**.)*
 
 ![The Good for tonight row](docs/screenshots/good-for-tonight.png)
 
@@ -65,31 +93,19 @@ Right-click any pack or game to change its name, picture, description, categorie
 
 ![The Library in Settings](docs/screenshots/library.gif)
 
-> **Fun fact:** it is called a Jackbox launcher, but it does not really care what you put in it. Add any game (or any program) in **Settings > Library**, give it a cover and some categories, and it sits right next to your Party Packs.
+> [!TIP]
+> **Fun fact:** It is called a Jackbox launcher, but it does not really care what you put in it. Add any game (or any program) in **Settings > Library**, give it a cover and some categories, and it sits right next to your Party Packs.
 
-| Your own game on the shelf |
-| :---: |
-| ![A non-Jackbox game added next to the Party Packs](docs/screenshots/any-game.gif) |
-| **With its own details** |
-| ![The hover card of an added game, with categories, players and length](docs/screenshots/any-game-card.gif) |
+#### Your own game on the shelf
+![A non-Jackbox game added next to the Party Packs](docs/screenshots/any-game.gif)
+
+#### With its own details
+![The hover card of an added game, with categories, players and length](docs/screenshots/any-game-card.gif)
 
 ### Made for the couch too
 Full controller support with Xbox or PlayStation prompts, and a controls list a button press away.
 
 ![The controls list](docs/screenshots/controls.gif)
-
-## Requirements
-
-- Windows 10 or 11 (64-bit recommended)
-- .NET Framework 4.5 or newer (already included in Windows 10 and 11)
-- Your own installed copies of the Jackbox games
-
-## Getting started
-
-1. Download `Boxguy Launcher for Jackbox.exe` from the [Releases](../../releases) page.
-2. Put it anywhere you like. It works best in the same folder as your games, but it also finds Steam installs on its own.
-3. Run it. Your packs should show up within a few seconds.
-4. If something is missing, open **Settings > Library** and add it, or point **Games folder** in **Settings > General** at where your games live.
 
 ## Portable by design
 
@@ -100,37 +116,47 @@ Boxguy does not need to be installed and does not depend on Steam being installe
 - **Everything stays in one place.** Settings, logs and downloaded covers are saved in a `data` folder beside the exe. Nothing is written to the registry.
 - **Steam is a bonus, not a requirement.** If Steam is installed, it also finds games in your Steam libraries.
 
-A few small exceptions: if the exe sits in a folder Windows does not let it write to (like Program Files), it saves its `data` folder in your user profile instead. The built-in music is unpacked to Windows' temp folder while it plays.
+*A few small exceptions: if the exe sits in a folder Windows does not let it write to (like `Program Files`), it saves its `data` folder in your user profile instead. The built-in music is unpacked to Windows' temp folder while it plays.*
 
 ## Controls
 
 | Action | Keyboard and mouse | Controller |
-|---|---|---|
-| Open or play | Enter | A |
-| Back | Esc | B |
-| Packs or games | Tab | LT / RT |
-| Search | Just start typing | Click either stick |
-| Settings | Ctrl + , | SELECT (tap) |
-| Edit a pack or game | Right-click | SELECT (hold) |
-| Surprise me | Ctrl + R | Y |
-| Favorite | Click the heart | X |
-| Next or previous pack | Page Up / Page Down | LB / RB |
-| Full screen | F11 | START (tap) |
-| Bigger or smaller tiles | Ctrl + / Ctrl - (Ctrl + 0 resets) | Hold LB, right stick up or down |
-| All controls | F1 | START (hold) |
+| :--- | :--- | :--- |
+| **Open or play** | <kbd>Enter</kbd> | <kbd>A</kbd> |
+| **Back** | <kbd>Esc</kbd> | <kbd>B</kbd> |
+| **Packs or games** | <kbd>Tab</kbd> | <kbd>LT</kbd> / <kbd>RT</kbd> |
+| **Search** | *Just start typing* | Click either stick |
+| **Settings** | <kbd>Ctrl</kbd> + <kbd>,</kbd> | <kbd>SELECT</kbd> (tap) |
+| **Edit a pack or game** | Right-click | <kbd>SELECT</kbd> (hold) |
+| **Surprise me** | <kbd>Ctrl</kbd> + <kbd>R</kbd> | <kbd>Y</kbd> |
+| **Favorite** | Click the heart | <kbd>X</kbd> |
+| **Next or previous pack** | <kbd>Page Up</kbd> / <kbd>Page Down</kbd> | <kbd>LB</kbd> / <kbd>RB</kbd> |
+| **Full screen** | <kbd>F11</kbd> | <kbd>START</kbd> (tap) |
+| **Bigger or smaller tiles** | <kbd>Ctrl</kbd> + <kbd>+</kbd> / <kbd>-</kbd> (<kbd>Ctrl</kbd> + <kbd>0</kbd> resets) | Hold <kbd>LB</kbd>, right stick up or down |
+| **All controls** | <kbd>F1</kbd> | <kbd>START</kbd> (hold) |
 
-## How it finds games
+## Technical details & Building
 
-- **Steam:** it reads Steam's own install records (`appmanifest` files) in every Steam library on the PC.
-- **Folders:** it searches the games folder (up to 7 levels deep) for pack and game exes.
-- **Known titles:** packs and standalone Jackbox games are recognised by their Steam ID or their name and added on their own. Anything else it finds is listed in **Settings > Library** for you to add or ignore.
-- **Direct launch:** inside each pack it matches the game folders to game names (Jackbox uses code names like `AwShirt` for Tee K.O.) and starts the pack straight into that game.
+<details>
+<summary><strong>How it finds games</strong></summary>
 
-## Building from source
+<br />
+
+- **Steam:** It reads Steam's own install records (`appmanifest` files) in every Steam library on the PC.
+- **Folders:** It searches the games folder (up to 7 levels deep) for pack and game exes.
+- **Known titles:** Packs and standalone Jackbox games are recognised by their Steam ID or their name and added on their own. Anything else it finds is listed in **Settings > Library** for you to add or ignore.
+- **Direct launch:** Inside each pack it matches the game folders to game names (Jackbox uses code names like `AwShirt` for Tee K.O.) and starts the pack straight into that game.
+
+</details>
+
+<details>
+<summary><strong>Building from source</strong></summary>
+
+<br />
 
 ### What is in this repository
 
-```
+```text
 src/Launcher.cs           the whole launcher (C#, Windows Forms, GDI+)
 assets/                   icon, splash art, pack covers, fonts and music, all packed into the exe
 Boxguy.csproj             project file for the .NET SDK
@@ -140,15 +166,18 @@ build.sh                  build on Linux or macOS
 
 ### Build on Windows
 
-1. Install the free **.NET SDK** (version 8 or newer) from https://dotnet.microsoft.com/download
-2. Download or clone this repository.
-3. Double-click `build.bat`, or run this in the repository folder:
+1. Install the free **.NET SDK** (version 8 or newer) from [dotnet.microsoft.com/download](https://dotnet.microsoft.com/download).
+2. Download or clone this repository:
+   ```bash
+   git clone https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher.git
    ```
+3. Double-click `build.bat`, or run this in the repository folder:
+   ```bash
    dotnet build Boxguy.csproj -c Release -o out
    ```
 4. The exe is at `out\Boxguy Launcher for Jackbox.exe`. Copy it anywhere and run it.
 
-The first build downloads a small reference package from NuGet, so it needs the internet once. Visual Studio is not needed.
+*The first build downloads a small reference package from NuGet, so it needs the internet once. Visual Studio is not needed.*
 
 ### Build on Linux or macOS
 
@@ -158,16 +187,23 @@ Install Mono (it includes the `mcs` compiler), then run `./build.sh`. The exe it
 
 The title, the small line above it and the footer are three lines at the top of `src/Launcher.cs`, in `class Branding`.
 
-## Troubleshooting
+</details>
+
+<details>
+<summary><strong>Troubleshooting</strong></summary>
+
+<br />
 
 All logs are in the `data` folder next to the exe.
 
 | Problem | What to try |
-|---|---|
-| A game opens its pack menu instead of the game | Check `data\games_found.txt` to see which game folders were matched |
-| Animations feel slow | Turn on **Less motion** in Settings. The launcher also switches to lighter effects on its own on slow PCs |
-| Something is drawn wrong | Start it with `set JBPL_OLDPAINT=1 && "Boxguy Launcher for Jackbox.exe"` and open an issue |
-| Want timing details for a bug report | Start it with `set JBPL_PROFILE=1 && "Boxguy Launcher for Jackbox.exe"`, then attach `data\startup.log` |
+| :--- | :--- |
+| **A game opens its pack menu instead of the game** | Check `data\games_found.txt` to see which game folders were matched. |
+| **Animations feel slow** | Turn on **Less motion** in Settings. The launcher also switches to lighter effects on its own on slow PCs. |
+| **Something is drawn wrong** | Start it with `set JBPL_OLDPAINT=1 && "Boxguy Launcher for Jackbox.exe"` and [open an issue](https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher/issues). |
+| **Want timing details for a bug report** | Start it with `set JBPL_PROFILE=1 && "Boxguy Launcher for Jackbox.exe"`, then attach `data\startup.log`. |
+
+</details>
 
 ## Why this exists when the Megapicker does
 
@@ -186,9 +222,9 @@ Expect rough edges. It is a personal project, tested mostly on my own PC.
 
 ## Credits
 
-- **Jackbox Games, Inc.** made every game this launcher opens. "Jackbox", "The Jackbox Party Pack", all game names, logos, pack cover art and descriptions of their games belong to Jackbox Games, Inc. They are used here only to identify the games, in a free, non-commercial fan project, which I believe falls under fair use. If you are from Jackbox Games and want anything changed or removed, please open an issue and I will do it.
+- **Jackbox Games, Inc.** made every game this launcher opens. "Jackbox", "The Jackbox Party Pack", all game names, logos, pack cover art and descriptions of their games belong to Jackbox Games, Inc. They are used here only to identify the games, in a free, non-commercial fan project, which I believe falls under fair use. If you are from Jackbox Games and want anything changed or removed, please [open an issue](https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher/issues) and I will do it.
 - **Background music:** the Fibbage 3 lobby music from The Jackbox Party Pack 4, by Jackbox Games, Inc.
 - **Supria Sans** is a typeface by Hoftype.
-- Player rankings used for popularity come from community votes on unduel.com.
+- Player rankings used for popularity come from community votes on [unduel.com](https://unduel.com).
 
 Please support Jackbox by buying their games: https://www.jackboxgames.com
