@@ -1,4 +1,4 @@
-# Boxguy: The Jackbox Party Pack Complete Collection Launcher (unofficial)
+# Boxguy: The Jackbox Party Pack Launcher
 
 **Boxguy: an unofficial launcher for Jackbox Party Packs and standalone Jackbox games. Launch any game directly, filter by player count, controller support.**
 
