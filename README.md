@@ -1,8 +1,7 @@
 <div align="center">
   <img src="docs/screenshots/boxguy.png" alt="Boxguy Logo" width="150" />
   <h1>Boxguy Launcher for The Jackbox Party Pack</h1>
-  <p><strong>Boxguy: an unofficial launcher for Jackbox Party Packs and standalone Jackbox games.<br>
-    Launch any game directly, filter by player count, controller support.</strong></p>
+  <p><strong>Boxguy: an unofficial launcher for Jackbox Party Packs and standalone Jackbox games.<br>Launch any game directly, filter by player count, controller support.</strong></p>
 
   <p>
     <a href="https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher/releases"><img src="https://img.shields.io/github/v/release/yunvalenzuela/Boxguy-Jackbox-Launcher?label=Download&style=for-the-badge&color=2EA44F" alt="Download Latest Release" /></a>
