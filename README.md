@@ -65,9 +65,11 @@ Right-click any pack or game to change its name, picture, description, categorie
 
 > **Fun fact:** it is called a Jackbox launcher, but it does not really care what you put in it. Add any game (or any program) in **Settings > Library**, give it a cover and some categories, and it sits right next to your Party Packs.
 
-| Your own game on the shelf | With its own details |
-|---|---|
-| ![A non-Jackbox game added next to the Party Packs](docs/screenshots/any-game.gif) | ![The hover card of an added game, with categories, players and length](docs/screenshots/any-game-card.gif) |
+| Your own game on the shelf |
+| :---: |
+| ![A non-Jackbox game added next to the Party Packs](docs/screenshots/any-game.gif) |
+| **With its own details** |
+| ![The hover card of an added game, with categories, players and length](docs/screenshots/any-game-card.gif) |
 
 ### Made for the couch too
 Full controller support with Xbox or PlayStation prompts, and a controls list a button press away.
