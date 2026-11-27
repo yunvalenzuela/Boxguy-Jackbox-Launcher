@@ -25,8 +25,9 @@
 
 <div align="justify">
 
-Boxguy is a small fan-made launcher that puts every Jackbox Party Pack and standalone Jackbox game you have installed into one place, so you can jump straight into the game you want instead of opening a pack and scrolling its menu. 
-<p>Made for myself and as a .NET / C# learning project, so it is not trying to replace the official Megapicker (see [why this exists](#why-this-exists-when-the-megapicker-does)).</p>
+Boxguy is a small fan-made launcher that puts every Jackbox Party Pack and standalone Jackbox game you have installed into one place, so you can jump straight into the game you want instead of opening a pack and scrolling its menu.
+
+Made for myself and as a .NET / C# learning project, so it is not trying to replace the official Megapicker (see [why this exists](#why-this-exists-when-the-megapicker-does)).
 
 </div>
 
