@@ -1,0 +1,7 @@
+# build output
+bin/
+obj/
+out/
+*.exe
+# the launcher's own settings and logs when run from here
+data/
