@@ -9,11 +9,12 @@
     <img src="https://img.shields.io/badge/Install-Portable%20Single%20EXE-F5A623?style=for-the-badge" alt="Portable Single EXE" />
   </p>
 
-  <p>
+<p>
     <a href="#getting-started">Getting Started</a> &bull;
     <a href="#a-quick-tour">Quick Tour</a> &bull;
     <a href="#controls">Controls</a> &bull;
-    <a href="#technical-details--building">Building from Source</a>
+    <a href="#building-from-source">Build from Source</a> &bull;
+    <a href="#why-this-exists-when-the-megapicker-does">Why This Exists</a>
   </p>
 
   <br />
