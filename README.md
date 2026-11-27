@@ -13,7 +13,7 @@
     <a href="#getting-started">Getting Started</a> &bull;
     <a href="#a-quick-tour">Quick Tour</a> &bull;
     <a href="#controls">Controls</a> &bull;
-    <a href="#technical-details-and-building">Build from Source</a> &bull;
+    <a href="#technical-details--building">Build from Source</a> &bull;
     <a href="#why-this-exists-when-the-megapicker-does">Why This Exists</a>
   </p>
 
