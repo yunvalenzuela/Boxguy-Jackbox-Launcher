@@ -1,23 +1,19 @@
 <div align="center">
-  <img src="docs/screenshots/boxguy.png" alt="Boxguy Launcher Logo" width="150" />
+  <img src="docs/screenshots/boxguy.png" alt="Boxguy Logo" width="150" />
   <h1>Boxguy Launcher for The Jackbox Party Pack</h1>
   <p><strong>Boxguy: an unofficial launcher for Jackbox Party Packs and standalone Jackbox games. Launch any game directly, filter by player count, controller support.</strong></p>
 
   <p>
-    <a href="https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher/releases">
-      <img src="https://img.shields.io/github/v/release/yunvalenzuela/Boxguy-Jackbox-Launcher?style=for-the-badge&label=Download&color=2EA44F" alt="Latest Release" />
-    </a>
-    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10/11" />
-    <img src="https://img.shields.io/badge/.NET-Framework%204.5%2B-512BD4?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET Framework 4.5+" />
-    <img src="https://img.shields.io/badge/Install-Portable%20Single%20EXE-F59E0B?style=for-the-badge" alt="Portable Single EXE" />
+    <a href="https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher/releases"><img src="https://img.shields.io/github/v/release/yunvalenzuela/Boxguy-Jackbox-Launcher?label=Download&style=for-the-badge&color=2EA44F" alt="Download Latest Release" /></a>
+    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20(Linux%2FmacOS%20untested)-0078D6?style=for-the-badge&logo=windows" alt="Platform: Windows 10/11" />
+    <img src="https://img.shields.io/badge/Install-Portable%20Single%20EXE-F5A623?style=for-the-badge" alt="Portable Single EXE" />
   </p>
 
   <p>
     <a href="#getting-started">Getting Started</a> &bull;
     <a href="#a-quick-tour">Quick Tour</a> &bull;
     <a href="#controls">Controls</a> &bull;
-    <a href="#technical-details--building">Build from Source</a> &bull;
-    <a href="#why-this-exists-when-the-megapicker-does">Why This Exists</a>
+    <a href="#technical-details--building">Building from Source</a>
   </p>
 
   <br />
@@ -27,7 +23,12 @@
 
 <br />
 
-Boxguy is a small fan-made launcher that puts every Jackbox Party Pack and standalone Jackbox game you have installed into one place, so you can jump straight into the game you want instead of opening a pack and scrolling its menu. Made for myself and as a .NET / C# learning project, so it is not trying to replace the official Megapicker (see [why this exists](#why-this-exists-when-the-megapicker-does)).
+<div align="justify">
+
+Boxguy is a small fan-made launcher that puts every Jackbox Party Pack and standalone Jackbox game you have installed into one place, so you can jump straight into the game you want instead of opening a pack and scrolling its menu. 
+Made for myself and as a .NET / C# learning project, so it is not trying to replace the official Megapicker (see [why this exists](#why-this-exists-when-the-megapicker-does)).
+
+</div>
 
 > [!TIP]
 > **Fully portable.** One exe, no installer. Drop it next to your games (on your PC, an external drive or a USB stick) and run it. It finds the games around it and keeps its settings in a `data` folder beside itself.
@@ -46,11 +47,15 @@ Boxguy is a small fan-made launcher that puts every Jackbox Party Pack and stand
 | **Finds your games by itself** | Scans Steam libraries and nearby folders automatically, notices new installs while open, and queues anything unsure for confirmation. |
 | **Add anything** | Add any pack, game, or program by hand with a custom cover, description, categories, player count and length. |
 | **Controller & screen ready** | Xbox and PlayStation button prompts, full navigation, and an on-screen keyboard. Resizable for wide, ultrawide and portrait screens. |
+| **Interactive Boxguy** | The Boxguy peeking over the top of the layout is not just static art—he is interactive. |
 | **Portable, single file** | One exe, nothing to install, nothing written to the registry. Your settings travel with it in a `data` folder next to it. |
 
 ## Getting started
 
-**Requirements:** Windows 10 or 11 (64-bit recommended), .NET Framework 4.5 or newer (already included in Windows 10 and 11), and your own installed copies of the Jackbox games.
+**Requirements:**
+- Windows 10 or 11 (64-bit recommended) with .NET Framework 4.5 or newer (already included in Windows 10 and 11)
+- Your own installed copies of the Jackbox games
+- *(Linux and macOS executables can also be exported from the source code, though they are currently untested.)*
 
 1. Download `Boxguy Launcher for Jackbox.exe` from the [**Releases**](https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher/releases) page.
 2. Put it anywhere you like. It works best in the same folder as your games, but it also finds Steam installs on its own.
@@ -59,8 +64,15 @@ Boxguy is a small fan-made launcher that puts every Jackbox Party Pack and stand
 
 ## A quick tour
 
+> [!TIP]
+> **Psst—Boxguy is interactive!** The guy peeking out of the box in the layout is not just there for decoration—try interacting with him while you browse.
+
 ### Every game in one place
+<div align="justify">
+
 Switch between **Packs** (one tile per pack) and **Games** (every game from every pack). Standalone games sit right beside the packs.
+
+</div>
 
 #### Packs view
 ![Packs view](docs/screenshots/packs-view.gif)
@@ -69,27 +81,47 @@ Switch between **Packs** (one tile per pack) and **Games** (every game from ever
 ![Games view](docs/screenshots/games-view.gif)
 
 ### Straight into the game
+<div align="justify">
+
 Open a pack and pick a game from its list. The launcher starts the pack right into that game, skipping the pack menu.
+
+</div>
 
 ![A pack page with its game list](docs/screenshots/pack-page.gif)
 
 ### Good for tonight
+<div align="justify">
+
 A row of five picks at the top of the Games view. The picks fit your player count, skip what you played lately, lean towards well-liked games and change every time you open the launcher. *(Off by default: turn it on in **Settings > General**.)*
+
+</div>
 
 ![The Good for tonight row](docs/screenshots/good-for-tonight.png)
 
 ### Filters for game night
+<div align="justify">
+
 Set how many people are playing, pick categories, and sort by popularity, pack, category or name.
+
+</div>
 
 ![Player count and category filters](docs/screenshots/filters.gif)
 
 ### Surprise me
+<div align="justify">
+
 Cannot decide? It spins through the tiles and lands on one for you.
+
+</div>
 
 ![Surprise me picking a game](docs/screenshots/surprise-me.gif)
 
 ### Make it yours
+<div align="justify">
+
 Right-click any pack or game to change its name, picture, description, categories, player count and length. Packs and games found by the scanner wait in the Library until you add them.
+
+</div>
 
 ![The Library in Settings](docs/screenshots/library.gif)
 
@@ -103,20 +135,32 @@ Right-click any pack or game to change its name, picture, description, categorie
 ![The hover card of an added game, with categories, players and length](docs/screenshots/any-game-card.gif)
 
 ### Made for the couch too
+<div align="justify">
+
 Full controller support with Xbox or PlayStation prompts, and a controls list a button press away.
+
+</div>
 
 ![The controls list](docs/screenshots/controls.gif)
 
 ## Portable by design
 
+<div align="justify">
+
 Boxguy does not need to be installed and does not depend on Steam being installed.
+
+</div>
 
 - **Put it next to your games.** Place the exe in the folder that holds your Jackbox games (or any folder above them) and it finds them on its own, up to 7 folders deep.
 - **Take it anywhere.** Copy that folder to an external drive or USB stick, plug it into another Windows PC and run it. Your favorites, edits, history and covers come along.
 - **Everything stays in one place.** Settings, logs and downloaded covers are saved in a `data` folder beside the exe. Nothing is written to the registry.
 - **Steam is a bonus, not a requirement.** If Steam is installed, it also finds games in your Steam libraries.
 
+<div align="justify">
+
 *A few small exceptions: if the exe sits in a folder Windows does not let it write to (like `Program Files`), it saves its `data` folder in your user profile instead. The built-in music is unpacked to Windows' temp folder while it plays.*
+
+</div>
 
 ## Controls
 
@@ -140,8 +184,6 @@ Boxguy does not need to be installed and does not depend on Steam being installe
 <details>
 <summary><strong>How it finds games</strong></summary>
 
-<br />
-
 - **Steam:** It reads Steam's own install records (`appmanifest` files) in every Steam library on the PC.
 - **Folders:** It searches the games folder (up to 7 levels deep) for pack and game exes.
 - **Known titles:** Packs and standalone Jackbox games are recognised by their Steam ID or their name and added on their own. Anything else it finds is listed in **Settings > Library** for you to add or ignore.
@@ -151,8 +193,6 @@ Boxguy does not need to be installed and does not depend on Steam being installe
 
 <details>
 <summary><strong>Building from source</strong></summary>
-
-<br />
 
 ### What is in this repository
 
@@ -181,7 +221,7 @@ build.sh                  build on Linux or macOS
 
 ### Build on Linux or macOS
 
-Install Mono (it includes the `mcs` compiler), then run `./build.sh`. The exe it makes is a normal Windows exe.
+Install Mono (it includes the `mcs` compiler), then run `./build.sh`. The source code can also export an executable for Linux and macOS, though builds on those platforms are currently untested.
 
 ### Changing the name
 
@@ -191,8 +231,6 @@ The title, the small line above it and the footer are three lines at the top of 
 
 <details>
 <summary><strong>Troubleshooting</strong></summary>
-
-<br />
 
 All logs are in the `data` folder next to the exe.
 
@@ -207,9 +245,13 @@ All logs are in the `data` folder next to the exe.
 
 ## Why this exists when the Megapicker does
 
+<div align="justify">
+
 Honestly? It does not need to. Jackbox already has an official launcher, [The Jackbox Megapicker](https://jackboxgames.com/the-jackbox-megapicker), and it is free, made by the people who make the games, and better supported than this will ever be. If you have the games on Steam, use that.
 
 This started as something I made for myself, and as a way to experiment with .NET and C#. I built it with help from Claude, while I handled the ideas, the testing and the decisions on what stayed. Along the way I learned how a custom-drawn interface works in Windows Forms and GDI+, plus frame pacing, controller input and finding installed games. It grew because it was fun to keep adding to.
+
+</div>
 
 A few things it does differently, simply because I wanted them for my own setup:
 
