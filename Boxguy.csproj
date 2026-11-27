@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>Boxguy Launcher for Jackbox</AssemblyName>
+    <RootNamespace>JackboxPartyLauncher</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <Win32Resource>assets\version.res</Win32Resource>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <EnableDefaultEmbeddedResourceItems>false</EnableDefaultEmbeddedResourceItems>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <NoWarn>CS0162;CS0168;CS0219;CS0414;CS0649;CS0169</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="src\Launcher.cs" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Runtime.Serialization" />
+    <!-- lets the .NET SDK build for .NET Framework 4.8 without installing Visual Studio -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!-- pictures that are part of the project -->
+  <ItemGroup>
+    <EmbeddedResource Include="assets\splash_rgb.jpg" LogicalName="splash_rgb.jpg" />
+    <EmbeddedResource Include="assets\splash_a.png" LogicalName="splash_a.png" />
+  </ItemGroup>
+
+  <!-- pack covers (embedded as cover_<n>.png, a JPEG under that name works), fonts and music -->
+  <ItemGroup>
+    <EmbeddedResource Include="assets\covers\*.*" LogicalName="%(Filename).png" />
+    <EmbeddedResource Include="assets\fonts\*.ttf" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="assets\music.mp3" LogicalName="music.mp3" />
+  </ItemGroup>
+
+</Project>
