@@ -46,7 +46,7 @@ Open a pack and pick a game from its list. The launcher starts the pack right in
 ### Good for tonight
 Five picks at the top of the Games view, chosen for your player count and changed every time you open the launcher. Off by default: turn it on in Settings.
 
-![The Good for tonight row](docs/screenshots/good-for-tonight.gif)
+![The Good for tonight row](docs/screenshots/good-for-tonight.png)
 
 ### Filters for game night
 Set how many people are playing, pick categories, and sort by popularity, pack, category or name.
