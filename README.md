@@ -8,7 +8,7 @@ Boxguy is a small fan-made launcher that puts every Jackbox Party Pack and stand
 
 > **Not affiliated with or endorsed by Jackbox Games.** This is a non-commercial hobby project made for fun. It contains no game files: you need your own installed copies of the games.
 
-![The Games view with the Good for tonight row](docs/screenshots/hero.png)
+![The Games view with the Good for tonight row](docs/screenshots/hero.gif)
 
 ## Features
 
@@ -36,22 +36,22 @@ Switch between **Packs** (one tile per pack) and **Games** (every game from ever
 
 | Packs view | Games view |
 |---|---|
-| ![Packs view](docs/screenshots/packs-view.png) | ![Games view](docs/screenshots/games-view.png) |
+| ![Packs view](docs/screenshots/packs-view.gif) | ![Games view](docs/screenshots/games-view.gif) |
 
 ### Straight into the game
 Open a pack and pick a game from its list. The launcher starts the pack right into that game, skipping the pack menu.
 
-![A pack page with its game list](docs/screenshots/pack-page.png)
+![A pack page with its game list](docs/screenshots/pack-page.gif)
 
 ### Good for tonight
 Five picks at the top of the Games view, chosen for your player count and changed every time you open the launcher. Off by default: turn it on in Settings.
 
-![The Good for tonight row](docs/screenshots/good-for-tonight.png)
+![The Good for tonight row](docs/screenshots/good-for-tonight.gif)
 
 ### Filters for game night
 Set how many people are playing, pick categories, and sort by popularity, pack, category or name.
 
-![Player count and category filters](docs/screenshots/filters.png)
+![Player count and category filters](docs/screenshots/filters.gif)
 
 ### Surprise me
 Cannot decide? It spins through the tiles and lands on one for you.
@@ -63,25 +63,18 @@ Right-click any pack or game to change its name, picture, description, categorie
 
 | Edit a game | Library |
 |---|---|
-| ![Editing a game](docs/screenshots/edit-game.png) | ![The Library in Settings](docs/screenshots/library.png) |
+| ![Editing a game](docs/screenshots/edit-game.gif) | ![The Library in Settings](docs/screenshots/library.gif) |
 
 > **Fun fact:** it is called a Jackbox launcher, but it does not really care what you put in it. Add any game (or any program) in **Settings > Library**, give it a cover and some categories, and it sits right next to your Party Packs.
 
 | Your own game on the shelf | With its own details |
 |---|---|
-| ![A non-Jackbox game added next to the Party Packs](docs/screenshots/any-game.png) | ![The hover card of an added game, with categories, players and length](docs/screenshots/any-game-card.png) |
+| ![A non-Jackbox game added next to the Party Packs](docs/screenshots/any-game.gif) | ![The hover card of an added game, with categories, players and length](docs/screenshots/any-game-card.gif) |
 
 ### Made for the couch too
 Full controller support with Xbox or PlayStation prompts, and a controls list a button press away.
 
-![The controls list](docs/screenshots/controls.png)
-
-### Any screen
-Windowed or full screen, resizable, and laid out for wide, ultrawide and portrait screens.
-
-| Ultrawide | Portrait |
-|---|---|
-| ![Ultrawide screen](docs/screenshots/ultrawide.png) | ![Portrait screen](docs/screenshots/portrait.png) |
+![The controls list](docs/screenshots/controls.gif)
 
 ## Requirements
 
