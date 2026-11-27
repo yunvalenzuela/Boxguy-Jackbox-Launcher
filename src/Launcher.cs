@@ -5634,7 +5634,7 @@ namespace JackboxPartyLauncher
             {
                 if (i == 0) { AnswerQuit(false); return; }        // keep: nothing happens
                 if (i == 1) { AnswerQuit(false, true); return; }  // the middle action
-                AnswerQuit(true); return;                         // the right action
+                AnswerQuit(true, false); return;                  // the right action (straight in: the one-argument version treats a yes from the keyboard as keep)
             }
             if (i == 0) AnswerQuit(false, true); else AnswerQuit(true);
         }
