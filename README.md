@@ -197,8 +197,3 @@ Expect rough edges. It is a personal project, tested mostly on my own PC.
 - Player rankings used for popularity come from community votes on unduel.com.
 
 Please support Jackbox by buying their games: https://www.jackboxgames.com
-
-## License
-
-Code: MIT (see `LICENSE`).
-Everything listed under Credits belongs to its owners and is not covered by this license.
