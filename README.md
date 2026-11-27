@@ -61,9 +61,7 @@ Cannot decide? It spins through the tiles and lands on one for you.
 ### Make it yours
 Right-click any pack or game to change its name, picture, description, categories, player count and length. Packs and games found by the scanner wait in the Library until you add them.
 
-| Edit a game | Library |
-|---|---|
-| ![Editing a game](docs/screenshots/edit-game.gif) | ![The Library in Settings](docs/screenshots/library.gif) |
+![The Library in Settings](docs/screenshots/library.gif)
 
 > **Fun fact:** it is called a Jackbox launcher, but it does not really care what you put in it. Add any game (or any program) in **Settings > Library**, give it a cover and some categories, and it sits right next to your Party Packs.
 
