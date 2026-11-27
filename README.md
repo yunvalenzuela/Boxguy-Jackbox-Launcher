@@ -34,9 +34,11 @@ Boxguy is a small fan-made launcher that puts every Jackbox Party Pack and stand
 ### Every game in one place
 Switch between **Packs** (one tile per pack) and **Games** (every game from every pack). Standalone games sit right beside the packs.
 
-| Packs view | Games view |
-|---|---|
-| ![Packs view](docs/screenshots/packs-view.gif) | ![Games view](docs/screenshots/games-view.gif) |
+| Packs view |
+| :---: |
+| ![Packs view](docs/screenshots/packs-view.gif) |
+| **Games view** |
+| ![Games view](docs/screenshots/games-view.gif) |
 
 ### Straight into the game
 Open a pack and pick a game from its list. The launcher starts the pack right into that game, skipping the pack menu.
