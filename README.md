@@ -58,7 +58,7 @@ Made for myself and as a .NET / C# learning project, so it is not trying to repl
 ## Getting started
 
 **Requirements:**
-- Windows 10 or 11 (64-bit recommended) with .NET Framework 4.5 or newer (already included in Windows 10 and 11)
+- Windows 10 or 11 (64-bit recommended)
 - Your own installed copies of the Jackbox games
 - *(Linux and macOS executables can also be exported from the source code, though they are currently untested.)*
 
