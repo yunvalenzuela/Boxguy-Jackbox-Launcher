@@ -5,7 +5,7 @@
 
   <p>
     <a href="https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher/releases"><img src="https://img.shields.io/github/v/release/yunvalenzuela/Boxguy-Jackbox-Launcher?label=Download&style=for-the-badge&color=2EA44F" alt="Download Latest Release" /></a>
-    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20(Linux%2FmacOS%20untested)-0078D6?style=for-the-badge&logo=windows" alt="Platform: Windows 10/11" />
+    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?style=for-the-badge&logo=windows" alt="Platform: Windows 10/11" />
     <img src="https://img.shields.io/badge/Install-Portable%20Single%20EXE-F5A623?style=for-the-badge" alt="Portable Single EXE" />
   </p>
 
@@ -226,10 +226,6 @@ build.sh                  build on Linux or macOS
 4. The exe is at `out\Boxguy Launcher for Jackbox.exe`. Copy it anywhere and run it.
 
 *The first build downloads a small reference package from NuGet, so it needs the internet once. Visual Studio is not needed.*
-
-### Build on Linux or macOS
-
-Install Mono (it includes the `mcs` compiler), then run `./build.sh`. The source code can also export an executable for Linux and macOS, though builds on those platforms are currently untested.
 
 ### Changing the name
 
