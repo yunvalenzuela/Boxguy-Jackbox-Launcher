@@ -62,7 +62,7 @@ Made for myself and as a .NET / C# learning project, so it is not trying to repl
 - Your own installed copies of the Jackbox games
 
 1. Download `Boxguy-Launcher-for-Jackbox-v1.1.0.exe` from the [**Releases**](https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher/releases) page.
-2. Put it anywhere you like. It works best in the same folder as your games, but it also finds Steam installs on its own. It is recommended to make a shortcut for your desktop.
+2. Put it anywhere you like. It works best in the same folder as your games, but it also finds Steam installs on its own. It is recommended to make a shortcut for your desktop for easy access.
 3. Run it. Your packs should show up within a few seconds.
 4. If something is missing, open **Settings > Library** and add it, or point **Games folder** in **Settings > General** at where your games live.
 
