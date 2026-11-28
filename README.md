@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/screenshots/boxguy.png" alt="Boxguy Logo" width="150" />
+  <img src="docs/boxguy.png" alt="Boxguy Logo" width="150" />
   <h1>Boxguy Launcher for The Jackbox Party Pack</h1>
   <p><strong>Boxguy: an unofficial launcher for Jackbox Party Packs and standalone Jackbox games.<br>Launch any game directly, filter by player count, controller support.</strong></p>
 
@@ -19,7 +19,7 @@
 
   <br />
 
-  <img src="docs/screenshots/hero.gif" alt="The Games view with the Good for tonight row" />
+  <img src="docs/hero.gif" alt="The Games view with the Good for tonight row" />
 </div>
 
 <br />
@@ -81,10 +81,10 @@ Switch between **Packs** (one tile per pack) and **Games** (every game from ever
 </div>
 
 #### Packs view
-![Packs view](docs/screenshots/packs-view.gif)
+![Packs view](docs/packs-view.gif)
 
 #### Games view
-![Games view](docs/screenshots/games-view.gif)
+![Games view](docs/games-view.gif)
 
 ### Straight into the game
 <div align="justify">
@@ -93,7 +93,7 @@ Open a pack and pick a game from its list. The launcher starts the pack right in
 
 </div>
 
-![A pack page with its game list](docs/screenshots/pack-page.gif)
+![A pack page with its game list](docs/pack-page.gif)
 
 ### Good for tonight
 <div align="justify">
@@ -102,7 +102,7 @@ A row of five picks at the top of the Games view. The picks fit your player coun
 
 </div>
 
-![The Good for tonight row](docs/screenshots/good-for-tonight.png)
+![The Good for tonight row](docs/good-for-tonight.png)
 
 ### Filters for game night
 <div align="justify">
@@ -111,7 +111,7 @@ Set how many people are playing, pick categories, and sort by popularity, pack, 
 
 </div>
 
-![Player count and category filters](docs/screenshots/filters.gif)
+![Player count and category filters](docs/filters.gif)
 
 #### Recent
 <div align="justify">
@@ -120,7 +120,7 @@ Set how many people are playing, pick categories, and sort by popularity, pack, 
 
 </div>
 
-![The Recent view](docs/screenshots/recent.png)
+![The Recent view](docs/recent.png)
 
 ### Surprise me
 <div align="justify">
@@ -129,7 +129,7 @@ Cannot decide? It spins through the tiles and lands on one for you.
 
 </div>
 
-![Surprise me picking a game](docs/screenshots/surprise-me.gif)
+![Surprise me picking a game](docs/surprise-me.gif)
 
 ### Make it yours
 <div align="justify">
@@ -138,16 +138,16 @@ Right-click any pack or game to change its name, picture, description, categorie
 
 </div>
 
-![The Library in Settings](docs/screenshots/library.gif)
+![The Library in Settings](docs/library.gif)
 
 > [!TIP]
 > **Fun fact:** It is called a Jackbox launcher, but it does not really care what you put in it. Add any game (or any program) in **Settings > Library**, give it a cover and some categories, and it sits right next to your Party Packs.
 
 #### Your own game on the shelf
-![A non-Jackbox game added next to the Party Packs](docs/screenshots/any-game.gif)
+![A non-Jackbox game added next to the Party Packs](docs/any-game.gif)
 
 #### With its own details
-![The hover card of an added game, with categories, players and length](docs/screenshots/any-game-card.gif)
+![The hover card of an added game, with categories, players and length](docs/any-game-card.gif)
 
 ### Play stats and backups
 <div align="justify">
@@ -158,7 +158,7 @@ Right-click any pack or game to change its name, picture, description, categorie
 
 </div>
 
-![The Stats page with Back up and Restore](docs/screenshots/stats.png)
+![The Stats page with Back up and Restore](docs/stats.png)
 
 ### Skip the intro
 <div align="justify">
@@ -174,7 +174,7 @@ With **Hardware acceleration** (on by itself when a graphics card is found) the 
 
 </div>
 
-![Full screen and resizing the window](docs/screenshots/fullscreen-resize.gif)
+![Full screen and resizing the window](docs/fullscreen-resize.gif)
 
 ### Made for the couch too
 <div align="justify">
@@ -183,7 +183,7 @@ Full controller support with Xbox or PlayStation prompts, and a controls list a 
 
 </div>
 
-![The controls list](docs/screenshots/controls.gif)
+![The controls list](docs/controls.gif)
 
 ## Portable by design
 
