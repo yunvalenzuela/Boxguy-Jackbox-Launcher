@@ -120,7 +120,7 @@ Set how many people are playing, pick categories, and sort by popularity, pack, 
 
 </div>
 
-![The Recent view](docs/recent.png)
+![The Recent view](docs/recent.gif)
 
 ### Surprise me
 <div align="justify">
@@ -158,23 +158,7 @@ Right-click any pack or game to change its name, picture, description, categorie
 
 </div>
 
-![The Stats page with Back up and Restore](docs/stats.png)
-
-### Skip the intro
-<div align="justify">
-
-Turn on **Skip game intro** in **Settings > General** and the Jackbox Games logo video no longer plays when a pack starts. The video file is only moved aside while the pack runs and is put back when it closes, so your game files stay as they are.
-
-</div>
-
-### Smooth at any size
-<div align="justify">
-
-With **Hardware acceleration** (on by itself when a graphics card is found) the launcher is drawn by your GPU, so it keeps up with your monitor's refresh rate even in full screen. Press <kbd>F11</kbd> for full screen, drag any edge to resize, or drag the window to the top of the screen for full screen and to a side to fill that half. The layout adapts to wide, ultrawide and portrait screens.
-
-</div>
-
-![Full screen and resizing the window](docs/fullscreen-resize.gif)
+![The Stats page with Back up and Restore](docs/stats.gif)
 
 ### Made for the couch too
 <div align="justify">
