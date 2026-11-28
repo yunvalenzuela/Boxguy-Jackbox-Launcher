@@ -201,16 +201,6 @@ Boxguy does not need to be installed and does not depend on Steam being installe
 </details>
 
 <details>
-<summary><strong>How it draws</strong></summary>
-
-- **Graphics card first:** every shape, picture and piece of text is drawn with Direct2D on the GPU, called straight through its COM interfaces, so the exe needs no extra libraries. Text and tile pictures are made once and kept on the card.
-- **Processor fallback:** on a PC without a graphics card (or with **Hardware acceleration** turned off) the same drawing code runs on GDI+ instead.
-- **Only what changed:** when little is moving, only the changed parts of the window are redrawn, and frames are paced to the monitor's refresh rate.
-- **Safety net:** if drawing on the card fails or crashes, the launcher switches back to the processor on its own.
-
-</details>
-
-<details>
 <summary><strong>Building from source</strong></summary>
 
 ### What is in this repository
