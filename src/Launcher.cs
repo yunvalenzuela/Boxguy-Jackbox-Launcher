@@ -19,8 +19,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("Boxguy Launcher for Jackbox")]
 [assembly: AssemblyCompany("Yun Valenzuela")]
 [assembly: AssemblyCopyright("Jackbox Games, Inc.")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace JackboxPartyLauncher
 {
@@ -400,6 +400,13 @@ namespace JackboxPartyLauncher
         [DataMember] public bool Hidden;       // hidden from the grid (built-in packs, and packs or games you added)
     }
     [DataContract] class CatalogFile { [DataMember] public List<CustomPack> Packs; }
+    [DataContract] class PlaySession { [DataMember] public string K; [DataMember] public long T; [DataMember] public int S; } // game key, start (UTC ticks), seconds
+    // one file with everything the launcher keeps about you (not covers or music): Back up and Restore in Stats
+    [DataContract] class BackupFile
+    {
+        [DataMember] public string Kind; [DataMember] public int Version; [DataMember] public string Made;
+        [DataMember] public Prefs Prefs; [DataMember] public List<CustomPack> Packs; [DataMember] public string Categories;
+    }
 
     // Reads a pack's info from the public Steam store data feed
     static class SteamInfo
@@ -747,7 +754,15 @@ namespace JackboxPartyLauncher
         [DataMember] public List<string> AutoSeen = new List<string>();
         [DataMember] public bool ScanCleanupDone;
         [DataMember] public bool NoVotes;
-        [DataMember] public bool Recs; // the "Good for tonight" row on Games (off unless turned on in Settings)
+        [DataMember] public List<PlaySession> Sessions = new List<PlaySession>(); // each time a game was played: when and how long (for the Stats charts)
+        [DataMember] public List<string> HiddenGames = new List<string>(); // single games kept out of the Games view (still in their pack)
+        [DataMember] public int TextSize; // 0 normal, 1 large, 2 larger (reading text only)
+        [DataMember] public bool SkipLogo; // the Jackbox Games logo video is moved aside while a pack runs (try-out)
+        [DataMember] public List<string> MovedIntros = new List<string>(); // videos moved aside right now (put back after the game, or on the next start)
+        [DataMember] public bool NoCard;
+        [DataMember] public bool CardDefault11; // 1.1: hardware acceleration was turned back on once (test builds could leave it off) // draw on the processor (Ctrl+Shift+G, or after drawing on the graphics card crashed)
+        [DataMember] public bool NoRecs; // the "Good for tonight" row on Games is on unless turned off in Settings
+        public bool Recs { get { return !NoRecs; } set { NoRecs = !value; } }
         [DataMember] public bool SkipSplash; // open straight to the launcher, without the box guy's intro // never ask after a game
         [DataMember] public Dictionary<string, int> Votes = new Dictionary<string, int>(); // Loved it +1, Skip next time -1 (after a game) // the one-time cleanup of the first scanner's mistakes has run // packs the scanner already added once (so a pack you remove stays removed)
         [DataMember] public bool SoundsOff;
@@ -961,23 +976,38 @@ namespace JackboxPartyLauncher
         {
             return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || " !,-.?".IndexOf(c) >= 0;
         }
+        // looking a font up by its name searches every installed font (slow with many fonts): each family once only
+        static readonly Dictionary<string, FontFamily> families = new Dictionary<string, FontFamily>();
+        static readonly Dictionary<string, float> ascents = new Dictionary<string, float>();
+        static FontFamily Family(string name)
+        {
+            FontFamily f;
+            if (!families.TryGetValue(name, out f)) { try { f = new FontFamily(name); } catch { f = FontFamily.GenericSansSerif; } families[name] = f; }
+            return f;
+        }
         public TF(FontFamily fam, string fallback, float px, FontStyle fbStyle)
         {
-            F = new Font(fallback, px, fbStyle, GraphicsUnit.Pixel);
+            var fbFam = Family(fallback);
+            F = new Font(fbFam, px, fbFam.IsStyleAvailable(fbStyle) ? fbStyle : FontStyle.Regular, GraphicsUnit.Pixel);
             P = fam != null ? new Font(fam, px, FontStyle.Regular, GraphicsUnit.Pixel) : F;
             PrimaryIsSupria = fam != null;
-            AscP = Asc(P); AscF = Asc(F);
+            AscP = fam != null ? px * Asc(fam, FontStyle.Regular) : px * Asc(fbFam, F.Style);
+            AscF = px * Asc(fbFam, F.Style);
             LineH = px * 1.25f;
         }
-        static float Asc(Font f)
+        // the font's ascent for 1 pixel of size (the same for every size, so worked out once per font)
+        static float Asc(FontFamily ff, FontStyle st)
         {
+            string key = ff.Name + "|" + (int)st;
+            float a;
+            if (ascents.TryGetValue(key, out a)) return a;
             try
             {
-                var ff = f.FontFamily; var st = f.Style;
                 if (!ff.IsStyleAvailable(st)) st = FontStyle.Regular;
-                return f.Size * ff.GetCellAscent(st) / ff.GetEmHeight(st);
+                a = (float)ff.GetCellAscent(st) / ff.GetEmHeight(st);
             }
-            catch { return f.Size * 0.95f; }
+            catch { a = 0.95f; }
+            ascents[key] = a; return a;
         }
         public bool AllPrimary(string s)
         {
@@ -1015,8 +1045,9 @@ namespace JackboxPartyLauncher
         public static float Scale = 1f;
         static readonly Bitmap measureBmp = new Bitmap(1, 1);
         static readonly Graphics mg = MakeMeasure();
-        static Graphics MakeMeasure() { var g = Graphics.FromImage(measureBmp); g.TextRenderingHint = TextRenderingHint.AntiAlias; return g; }
+        static Graphics MakeMeasure() { var g = Gfx.Open(measureBmp); g.TextRenderingHint = TextRenderingHint.AntiAlias; return g; }
         static readonly Dictionary<string, float> widths = new Dictionary<string, float>();
+        static readonly Dictionary<int, Dictionary<string, float>> textW = new Dictionary<int, Dictionary<string, float>>(); // text widths by font
         class TextImg { public Bitmap Bmp; public float PadL, PadT; public long LastUse; }
         static long useClock;
         static int Q(int v) { v = v & 0xF8; return v | (v >> 5); }
@@ -1024,91 +1055,85 @@ namespace JackboxPartyLauncher
         // drops the least recently used half instead of everything, so what is on screen stays ready
         static void TrimTextCache()
         {
-            var old = texts.OrderBy(kv => kv.Value.LastUse).Take(texts.Count / 2).ToList();
-            foreach (var kv in old) { kv.Value.Bmp.Dispose(); texts.Remove(kv.Key); }
+            var all = texts.SelectMany(d => d.Value.Select(kv => new { K = d.Key, S = kv.Key, T = kv.Value })).OrderBy(x => x.T.LastUse).Take(textCount / 2).ToList();
+            foreach (var x in all) { x.T.Bmp.Dispose(); texts[x.K].Remove(x.S); textCount--; }
         }
-        static readonly Dictionary<string, TextImg> texts = new Dictionary<string, TextImg>();
+        // looked up by font and color first, then by the text itself: no new key string for every text on every frame
+        static readonly Dictionary<long, Dictionary<string, TextImg>> texts = new Dictionary<long, Dictionary<string, TextImg>>();
+        static int textCount;
         static readonly Dictionary<string, KeyValuePair<Bitmap, float>> blocks = new Dictionary<string, KeyValuePair<Bitmap, float>>();
         static readonly ImageAttributes fadeAttr = new ImageAttributes();
 
         public static void ClearTextCache()
         {
-            foreach (var t in texts.Values) t.Bmp.Dispose();
-            texts.Clear();
+            foreach (var d in texts.Values) foreach (var t in d.Values) t.Bmp.Dispose();
+            texts.Clear(); textCount = 0;
             foreach (var b in blocks.Values) b.Key.Dispose();
             blocks.Clear();
         }
 
-        public static float W(Graphics g, TF tf, string s)
+        public static float W(Gfx g, TF tf, string s)
         {
             if (string.IsNullOrEmpty(s)) return 0;
-            string key = tf.Id + "|" + s;
+            Dictionary<string, float> byFont;
+            if (!textW.TryGetValue(tf.Id, out byFont)) textW[tf.Id] = byFont = new Dictionary<string, float>();
             float w;
-            if (widths.TryGetValue(key, out w)) return w;
+            if (byFont.TryGetValue(s, out w)) return w;
             w = 0;
             foreach (var r in Runs(tf, s)) w += mg.MeasureString(r.Key, r.Value ? tf.P : tf.F, PointF.Empty, Typo).Width;
-            if (widths.Count > 4000) widths.Clear();
-            widths[key] = w;
+            if (byFont.Count > 3000) byFont.Clear();
+            byFont[s] = w;
             return w;
         }
 
         // copies a cached image so that it lands exactly on screen pixels (sharp and fast), with optional fade
-        static void Blit(Graphics g, Bitmap bmp, float lx, float ly, float alpha)
+        static void Blit(Gfx g, Bitmap bmp, float lx, float ly, float alpha)
         {
-            float[] el; using (var m = g.Transform) el = m.Elements;
+            var el = g.Elements;
             bool axisAligned = Math.Abs(el[1]) < 1e-4f && Math.Abs(el[2]) < 1e-4f;
             if (axisAligned && Math.Abs(el[0] - Scale) < 1e-3f && Math.Abs(el[3] - Scale) < 1e-3f)
             {
-                int dx = (int)Math.Round(el[0] * lx + el[4]), dy = (int)Math.Round(el[3] * ly + el[5]);
-                var saved = g.Transform;
-                var im = g.InterpolationMode;
-                g.ResetTransform();
-                g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                var dest = new Rectangle(dx, dy, bmp.Width, bmp.Height);
-                if (alpha >= 0.998f) g.DrawImage(bmp, dest);
-                else { fadeAttr.SetColorMatrix(new ColorMatrix { Matrix33 = alpha }); g.DrawImage(bmp, dest, 0, 0, bmp.Width, bmp.Height, GraphicsUnit.Pixel, fadeAttr); }
-                g.InterpolationMode = im;
-                g.Transform = saved; saved.Dispose();
+                g.BlitPixels(bmp, (int)Math.Round(el[0] * lx + el[4]), (int)Math.Round(el[3] * ly + el[5]), alpha, fadeAttr);
+                return;
             }
-            else
-            {
-                var dest = new RectangleF(lx, ly, bmp.Width / Scale, bmp.Height / Scale);
-                if (alpha >= 0.998f) g.DrawImage(bmp, dest);
-                else { fadeAttr.SetColorMatrix(new ColorMatrix { Matrix33 = alpha }); g.DrawImage(bmp, Rectangle.Round(dest), 0, 0, bmp.Width, bmp.Height, GraphicsUnit.Pixel, fadeAttr); }
-            }
+            var dest = new RectangleF(lx, ly, bmp.Width / Scale, bmp.Height / Scale);
+            if (alpha >= 0.998f) g.DrawImage(bmp, dest);
+            else { Gfx.SetAlpha(fadeAttr, alpha); g.DrawImage(bmp, Rectangle.Round(dest), 0, 0, bmp.Width, bmp.Height, GraphicsUnit.Pixel, fadeAttr); }
         }
 
-        public static void Txt(Graphics g, TF tf, string s, Color c, float x, float y)
+        public static void Txt(Gfx g, TF tf, string s, Color c, float x, float y)
         {
             if (string.IsNullOrEmpty(s) || c.A == 0) return;
-            float[] el; using (var m = g.Transform) el = m.Elements;
+            var el = g.Elements;
             if (Math.Abs(el[1]) > 1e-4f || Math.Abs(el[2]) > 1e-4f) { TxtVector(g, tf, s, c, x, y); return; }
             // colors rounded to 32 levels per channel: invisible to the eye, keeps the cache small during fades
             c = Color.FromArgb(c.A, Q(c.R), Q(c.G), Q(c.B));
-            string key = tf.Id + "|" + c.R + "," + c.G + "," + c.B + "|" + s;
+            long fk = ((long)tf.Id << 32) | (uint)((c.R << 16) | (c.G << 8) | c.B);
+            Dictionary<string, TextImg> bucket;
+            if (!texts.TryGetValue(fk, out bucket)) texts[fk] = bucket = new Dictionary<string, TextImg>();
             TextImg ti;
-            if (!texts.TryGetValue(key, out ti))
+            if (!bucket.TryGetValue(s, out ti))
             {
                 float w = W(g, tf, s);
                 float padL = 3, padT = tf.LineH * 0.4f;
                 int bw = Math.Max(1, (int)Math.Ceiling((w + padL * 2 + tf.P.Size * 0.15f) * Scale));
                 int bh = Math.Max(1, (int)Math.Ceiling((tf.LineH + padT * 2) * Scale));
                 var bmp = new Bitmap(bw, bh, PixelFormat.Format32bppPArgb);
-                using (var bg = Graphics.FromImage(bmp))
+                using (var bg = Gfx.Open(bmp))
                 {
                     bg.TextRenderingHint = TextRenderingHint.AntiAlias;
                     bg.ScaleTransform(Scale, Scale);
                     TxtVector(bg, tf, s, Color.FromArgb(255, c), padL, padT);
                 }
-                if (texts.Count > 900) TrimTextCache();
-                texts[key] = ti = new TextImg { Bmp = bmp, PadL = padL, PadT = padT };
+                if (textCount > 900) TrimTextCache();
+                bucket[s] = ti = new TextImg { Bmp = bmp, PadL = padL, PadT = padT }; textCount++;
             }
             ti.LastUse = ++useClock;
             Blit(g, ti.Bmp, x - ti.PadL, y - ti.PadT, c.A / 255f);
         }
 
         // wrapped paragraph, cached the same way; returns its height
-        public static float Block(Graphics g, Font f, string s, Color c, float x, float y, float width, float maxH)
+        public static float Block(Gfx g, Font f, string s, Color c, float x, float y, float width, float maxH)
         {
             if (string.IsNullOrEmpty(s)) return 0;
             string key = f.GetHashCode() + "|" + f.Name + f.Size + "|" + width + "|" + c.R + "," + c.G + "," + c.B + "|" + s;
@@ -1117,7 +1142,7 @@ namespace JackboxPartyLauncher
             {
                 float h = Math.Min(maxH, mg.MeasureString(s, f, (int)width).Height);
                 var bmp = new Bitmap(Math.Max(1, (int)Math.Ceiling((width + 4) * Scale)), Math.Max(1, (int)Math.Ceiling((h + 6) * Scale)), PixelFormat.Format32bppPArgb);
-                using (var bg = Graphics.FromImage(bmp))
+                using (var bg = Gfx.Open(bmp))
                 {
                     bg.TextRenderingHint = TextRenderingHint.AntiAlias;
                     bg.ScaleTransform(Scale, Scale);
@@ -1173,7 +1198,7 @@ namespace JackboxPartyLauncher
             widths[key] = h;
             return h;
         }
-        public static float MixedBlock(Graphics g, TF tf, string s, Color c, float x, float y, float width, float maxH)
+        public static float MixedBlock(Gfx g, TF tf, string s, Color c, float x, float y, float width, float maxH)
         {
             if (string.IsNullOrEmpty(s)) return 0;
             string key = "mb|" + tf.Id + "|" + width + "|" + maxH + "|" + c.R + "," + c.G + "," + c.B + "|" + s;
@@ -1185,7 +1210,7 @@ namespace JackboxPartyLauncher
                 int n = Math.Min(lines.Count, maxLines);
                 float h = n * lh;
                 var bmp = new Bitmap(Math.Max(1, (int)Math.Ceiling((width + 6) * Scale)), Math.Max(1, (int)Math.Ceiling((h + 8) * Scale)), PixelFormat.Format32bppPArgb);
-                using (var bg = Graphics.FromImage(bmp))
+                using (var bg = Gfx.Open(bmp))
                 using (var br = new SolidBrush(Color.FromArgb(255, c)))
                 {
                     bg.TextRenderingHint = TextRenderingHint.AntiAlias;
@@ -1223,10 +1248,10 @@ namespace JackboxPartyLauncher
             return h;
         }
 
-        public static void ImageAt(Graphics g, Bitmap bmp, float x, float y, float alpha) { Blit(g, bmp, x, y, alpha); }
+        public static void ImageAt(Gfx g, Bitmap bmp, float x, float y, float alpha) { Blit(g, bmp, x, y, alpha); }
 
         // for things that move slowly (box guy, stripes): smooth sub-pixel placement instead of snapping
-        public static void ImageSmooth(Graphics g, Bitmap bmp, float x, float y)
+        public static void ImageSmooth(Gfx g, Bitmap bmp, float x, float y)
         {
             var im = g.InterpolationMode;
             g.InterpolationMode = InterpolationMode.Bilinear;
@@ -1234,7 +1259,7 @@ namespace JackboxPartyLauncher
             g.InterpolationMode = im;
         }
 
-        static void TxtVector(Graphics g, TF tf, string s, Color c, float x, float y)
+        static void TxtVector(Gfx g, TF tf, string s, Color c, float x, float y)
         {
             float baseline = y + (tf.LineH - tf.P.Size) / 2 + tf.AscP;
             using (var b = new SolidBrush(c))
@@ -1247,23 +1272,23 @@ namespace JackboxPartyLauncher
                 }
         }
 
-        public static void Center(Graphics g, TF tf, string s, Color c, RectangleF box)
+        public static void Center(Gfx g, TF tf, string s, Color c, RectangleF box)
         {
             float w = W(g, tf, s);
             Txt(g, tf, s, c, box.X + (box.Width - w) / 2, box.Y + (box.Height - tf.LineH) / 2);
         }
 
-        public static void Right(Graphics g, TF tf, string s, Color c, float right, float y)
+        public static void Right(Gfx g, TF tf, string s, Color c, float right, float y)
         {
             Txt(g, tf, s, c, right - W(g, tf, s), y);
         }
 
-        public static void Fit(Graphics g, TF tf, string s, Color c, float x, float y, float maxW)
+        public static void Fit(Gfx g, TF tf, string s, Color c, float x, float y, float maxW)
         {
             Txt(g, tf, FitText(g, tf, s, maxW), c, x, y);
         }
 
-        public static string FitText(Graphics g, TF tf, string s, float maxW)
+        public static string FitText(Gfx g, TF tf, string s, float maxW)
         {
             if (W(g, tf, s) <= maxW) return s;
             while (s.Length > 1 && W(g, tf, s + "...") > maxW) s = s.Substring(0, s.Length - 1);
@@ -1274,12 +1299,13 @@ namespace JackboxPartyLauncher
         {
             var p = new GraphicsPath();
             float d = Math.Min(rad * 2, Math.Min(r.Width, r.Height));
-            if (d <= 0.5f) { p.AddRectangle(r); return p; }
+            if (d <= 0.5f) { p.AddRectangle(r); Gfx.MarkRR(p, r, 0); return p; }
             p.AddArc(r.X, r.Y, d, d, 180, 90);
             p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
             p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
             p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
             p.CloseFigure();
+            Gfx.MarkRR(p, r, d / 2);
             return p;
         }
 
@@ -1572,7 +1598,7 @@ namespace JackboxPartyLauncher
                             float srcH = bg.Width * 215f / 460f, sy = (bg.Height - srcH) / 2;
                             using (var outB = new Bitmap(ow, oh, PixelFormat.Format24bppRgb))
                             {
-                                using (var g = Graphics.FromImage(outB))
+                                using (var g = Gfx.Open(outB))
                                 {
                                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                                     g.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -1775,6 +1801,778 @@ namespace JackboxPartyLauncher
         }
     }
 
+    // ---- Gfx: the one drawing surface every screen draws on. It is either a normal GDI+ Graphics (pictures made
+    // ahead of time, snapshots, computers without a graphics card) or Direct2D on the graphics card (the window).
+    // Every screen calls the same methods; on the card each shape, picture and gradient is drawn by the GPU,
+    // so the processor no longer fills every pixel of a full screen frame.
+    sealed class GfxState { public Matrix M; public int Depth; public SmoothingMode Sm; public InterpolationMode Im; public PixelOffsetMode Pm; public GraphicsState G; }
+    sealed class GfxClip { public Region R; public int Depth; }
+    sealed class RRInfo { public RectangleF R; public float Rad; }
+    sealed class LinInfo { public PointF A, B; }
+    sealed class TexInfo { public Image Img; public float Alpha = 1; }
+    sealed class AlphaBox { public float A = 1; }
+
+    sealed class Gfx
+    {
+        // ---- what the card needs to know about GDI+ objects it cannot read back
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GraphicsPath, RRInfo> rrTable = new System.Runtime.CompilerServices.ConditionalWeakTable<GraphicsPath, RRInfo>();
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<LinearGradientBrush, LinInfo> linTable = new System.Runtime.CompilerServices.ConditionalWeakTable<LinearGradientBrush, LinInfo>();
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TextureBrush, TexInfo> texTable = new System.Runtime.CompilerServices.ConditionalWeakTable<TextureBrush, TexInfo>();
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ImageAttributes, AlphaBox> alphaTable = new System.Runtime.CompilerServices.ConditionalWeakTable<ImageAttributes, AlphaBox>();
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Image, AlphaBox> verTable = new System.Runtime.CompilerServices.ConditionalWeakTable<Image, AlphaBox>();
+        public static void MarkRR(GraphicsPath p, RectangleF r, float rad) { try { rrTable.Add(p, new RRInfo { R = r, Rad = rad }); } catch { } }
+        public static LinearGradientBrush Lin(RectangleF r, Color a, Color b, LinearGradientMode mode)
+        {
+            var br = new LinearGradientBrush(r, a, b, mode) { WrapMode = WrapMode.TileFlipXY };
+            var li = mode == LinearGradientMode.Vertical ? new LinInfo { A = new PointF(r.X + r.Width / 2, r.Top), B = new PointF(r.X + r.Width / 2, r.Bottom) }
+                                                         : new LinInfo { A = new PointF(r.Left, r.Y + r.Height / 2), B = new PointF(r.Right, r.Y + r.Height / 2) };
+            try { linTable.Add(br, li); } catch { }
+            return br;
+        }
+        public static TextureBrush Tex(Image img, WrapMode wm) { var t = new TextureBrush(img, wm); try { texTable.Add(t, new TexInfo { Img = img }); } catch { } return t; }
+        public static TextureBrush Tex(Image img, ImageAttributes ia, float alpha)
+        {
+            var t = new TextureBrush(img, new RectangleF(0, 0, img.Width, img.Height), ia);
+            try { texTable.Add(t, new TexInfo { Img = img, Alpha = alpha }); } catch { }
+            return t;
+        }
+        public static void SetAlpha(ImageAttributes ia, float a)
+        {
+            ia.SetColorMatrix(new ColorMatrix { Matrix33 = a });
+            AlphaBox b; if (alphaTable.TryGetValue(ia, out b)) b.A = a; else try { alphaTable.Add(ia, new AlphaBox { A = a }); } catch { }
+        }
+        public static LinInfo LinOf(LinearGradientBrush b) { LinInfo li; return linTable.TryGetValue(b, out li) ? li : null; }
+        public static TexInfo TexOf(TextureBrush b) { TexInfo ti; return texTable.TryGetValue(b, out ti) ? ti : null; }
+        static float AlphaOf(ImageAttributes ia) { if (ia == null) return 1; AlphaBox b; return alphaTable.TryGetValue(ia, out b) ? b.A : 1; }
+        // a picture that was drawn into again: the card's copy is made new
+        public static void Touch(Image img) { if (img == null) return; AlphaBox b; if (verTable.TryGetValue(img, out b)) b.A += 1; else try { verTable.Add(img, new AlphaBox { A = 1 }); } catch { } }
+        public static Graphics Open(Image img) { Touch(img); return Graphics.FromImage(img); }
+        static float VerOf(Image img) { AlphaBox b; return verTable.TryGetValue(img, out b) ? b.A : 0; }
+
+        static readonly Bitmap measureBmp = new Bitmap(1, 1);
+        static readonly Graphics mg = Gfx.Open(measureBmp);
+
+        // ---------------------------------------------------------------- GDI+ side
+        readonly Graphics G;
+        readonly D2DCore D;
+        public Gfx(Graphics g) { G = g; }
+        public Gfx(D2DCore d) { D = d; m = new Matrix(); }
+        public static implicit operator Gfx(Graphics g) { return g == null ? null : new Gfx(g); }
+        public bool OnCard { get { return D != null; } }
+        public Graphics Gdi { get { return G; } }
+
+        // ---------------------------------------------------------------- card state
+        Matrix m; bool mDirty = true, elDirty = true; float[] el;
+        // the six numbers of the current transform, without making a new object each time on the card
+        public float[] Elements
+        {
+            get
+            {
+                if (G != null) { using (var t = G.Transform) return t.Elements; }
+                if (elDirty) { el = m.Elements; elDirty = false; }
+                return el;
+            }
+        }
+        // a ready-made picture copied 1:1 onto screen pixels at whole-pixel spot (dx, dy): text and tile pictures
+        public void BlitPixels(Image img, int dx, int dy, float alpha, ImageAttributes gdiAttr)
+        {
+            if (G != null)
+            {
+                var saved = G.Transform; var imo = G.InterpolationMode;
+                G.ResetTransform(); G.InterpolationMode = InterpolationMode.NearestNeighbor;
+                var dest = new Rectangle(dx, dy, img.Width, img.Height);
+                if (alpha >= 0.998f) G.DrawImage(img, dest);
+                else { gdiAttr.SetColorMatrix(new ColorMatrix { Matrix33 = alpha }); G.DrawImage(img, dest, 0, 0, img.Width, img.Height, GraphicsUnit.Pixel, gdiAttr); }
+                G.InterpolationMode = imo; G.Transform = saved; saved.Dispose();
+                return;
+            }
+            if (alpha <= 0.002f) return;
+            IntPtr bmp = D.BitmapFor(img, VerOf(img)); if (bmp == IntPtr.Zero) return;
+            D.SetTransform(1, 0, 0, 1, 0, 0); mDirty = true; // straight in window pixels; the next shape puts the transform back
+            D.DrawBitmap(bmp, new RectangleF(dx, dy, img.Width, img.Height), new RectangleF(0, 0, img.Width, img.Height), Math.Min(1f, alpha), 0);
+        }
+        SmoothingMode sm = SmoothingMode.None; InterpolationMode im = InterpolationMode.Bilinear; PixelOffsetMode pm = PixelOffsetMode.Default;
+        CompositingMode cm = CompositingMode.SourceOver; CompositingQuality cq = CompositingQuality.Default; TextRenderingHint th = TextRenderingHint.AntiAlias;
+        readonly List<int> clips = new List<int>(); // 0: an axis-aligned clip, 1: a layer
+        readonly List<RectangleF> clipBounds = new List<RectangleF>(); // the clip in window pixels, after each push
+        public int BaseDepth;
+
+        public SmoothingMode SmoothingMode { get { return G != null ? G.SmoothingMode : sm; } set { if (G != null) G.SmoothingMode = value; else { if (sm != value) { sm = value; D.SetAA(value == SmoothingMode.AntiAlias || value == SmoothingMode.HighQuality); mDirty = elDirty = true; } } } }
+        public InterpolationMode InterpolationMode { get { return G != null ? G.InterpolationMode : im; } set { if (G != null) G.InterpolationMode = value; else im = value; } }
+        public PixelOffsetMode PixelOffsetMode { get { return G != null ? G.PixelOffsetMode : pm; } set { if (G != null) G.PixelOffsetMode = value; else if (pm != value) { pm = value; mDirty = elDirty = true; } } }
+        public CompositingMode CompositingMode { get { return G != null ? G.CompositingMode : cm; } set { if (G != null) G.CompositingMode = value; else cm = value; } }
+        public CompositingQuality CompositingQuality { get { return G != null ? G.CompositingQuality : cq; } set { if (G != null) G.CompositingQuality = value; else cq = value; } }
+        public TextRenderingHint TextRenderingHint { get { return G != null ? G.TextRenderingHint : th; } set { if (G != null) G.TextRenderingHint = value; else th = value; } }
+        public float DpiX { get { return G != null ? G.DpiX : 96f; } }
+
+        // ---- transforms
+        public Matrix Transform
+        {
+            get { return G != null ? G.Transform : m.Clone(); }
+            set { if (G != null) G.Transform = value; else { m.Dispose(); m = value.Clone(); mDirty = elDirty = true; } }
+        }
+        public void ResetTransform() { if (G != null) G.ResetTransform(); else { m.Reset(); mDirty = elDirty = true; } }
+        public void TranslateTransform(float x, float y) { if (G != null) G.TranslateTransform(x, y); else { m.Translate(x, y); mDirty = elDirty = true; } }
+        public void ScaleTransform(float x, float y) { if (G != null) G.ScaleTransform(x, y); else { m.Scale(x, y); mDirty = elDirty = true; } }
+        public void RotateTransform(float a) { if (G != null) G.RotateTransform(a); else { m.Rotate(a); mDirty = elDirty = true; } }
+        bool shapeOffset; // GDI+ puts pixel centers on whole numbers unless told otherwise; the card on halves
+        void Sync(bool shape)
+        {
+            bool off = shape && pm != PixelOffsetMode.Half && pm != PixelOffsetMode.HighQuality;
+            if (!mDirty && off == shapeOffset) return;
+            var e = m.Elements;
+            D.SetTransform(e[0], e[1], e[2], e[3], e[4] + (off ? 0.5f : 0), e[5] + (off ? 0.5f : 0));
+            shapeOffset = off; mDirty = false;
+        }
+        bool Rotated { get { var e = m.Elements; return Math.Abs(e[1]) > 1e-5f || Math.Abs(e[2]) > 1e-5f; } }
+        RectangleF ToDevice(RectangleF r)
+        {
+            var pts = new[] { new PointF(r.Left, r.Top), new PointF(r.Right, r.Top), new PointF(r.Left, r.Bottom), new PointF(r.Right, r.Bottom) };
+            m.TransformPoints(pts);
+            float l = pts.Min(p => p.X), t = pts.Min(p => p.Y), rr = pts.Max(p => p.X), b = pts.Max(p => p.Y);
+            return RectangleF.FromLTRB(l, t, rr, b);
+        }
+        RectangleF CurClip { get { return clipBounds.Count > 0 ? clipBounds[clipBounds.Count - 1] : new RectangleF(-1e6f, -1e6f, 2e6f, 2e6f); } }
+
+        // ---- save and restore
+        public GfxState Save()
+        {
+            if (G != null) return new GfxState { G = G.Save() };
+            return new GfxState { M = m.Clone(), Depth = clips.Count, Sm = sm, Im = im, Pm = pm };
+        }
+        public void Restore(GfxState s)
+        {
+            if (s == null) return;
+            if (G != null) { G.Restore(s.G); return; }
+            PopTo(s.Depth);
+            m.Dispose(); m = s.M.Clone(); mDirty = elDirty = true;
+            SmoothingMode = s.Sm; im = s.Im; pm = s.Pm;
+        }
+
+        // ---- clipping
+        public GfxClip Clip
+        {
+            get { return G != null ? new GfxClip { R = G.Clip } : new GfxClip { Depth = clips.Count }; }
+            set { if (G != null) { G.Clip = value.R; } else PopTo(value.Depth); }
+        }
+        public void PopTo(int depth)
+        {
+            depth = Math.Max(0, depth);
+            while (clips.Count > depth)
+            {
+                int k = clips[clips.Count - 1]; clips.RemoveAt(clips.Count - 1); clipBounds.RemoveAt(clipBounds.Count - 1);
+                if (k == 0) D.PopAxis(); else D.PopLayer();
+            }
+        }
+        public void ResetClip() { if (G != null) G.ResetClip(); else PopTo(BaseDepth); }
+        public void SetClip(RectangleF r) { SetClip(r, CombineMode.Replace); }
+        public void SetClip(Rectangle r) { SetClip((RectangleF)r, CombineMode.Replace); }
+        public void SetClip(RectangleF r, CombineMode mode)
+        {
+            if (G != null) { G.SetClip(r, mode); return; }
+            if (mode == CombineMode.Replace) PopTo(BaseDepth);
+            var dev = RectangleF.Intersect(CurClip, ToDevice(r));
+            if (Rotated)
+            {
+                using (var gp = new GraphicsPath()) { gp.AddRectangle(r); PushLayer(gp, dev); }
+                return;
+            }
+            Sync(false);
+            D.PushAxis(r);
+            clips.Add(0); clipBounds.Add(dev);
+        }
+        public void SetClip(GraphicsPath p, CombineMode mode)
+        {
+            if (G != null) { G.SetClip(p, mode); return; }
+            if (mode == CombineMode.Replace) PopTo(BaseDepth);
+            var dev = RectangleF.Intersect(CurClip, ToDevice(p.GetBounds()));
+            PushLayer(p, dev);
+        }
+        void PushLayer(GraphicsPath p, RectangleF dev)
+        {
+            Sync(false);
+            IntPtr geo = D.Geometry(p, true);
+            if (geo == IntPtr.Zero) { D.PushAxis(p.GetBounds()); clips.Add(0); clipBounds.Add(dev); return; }
+            D.PushLayer(geo, sm == SmoothingMode.AntiAlias || sm == SmoothingMode.HighQuality);
+            D2DCore.Release(geo);
+            clips.Add(1); clipBounds.Add(dev);
+        }
+        public bool IsVisible(RectangleF r)
+        {
+            if (G != null) return G.IsVisible(r);
+            return CurClip.IntersectsWith(ToDevice(r));
+        }
+
+        // ---- filling and outlining
+        public void Clear(Color c) { if (G != null) G.Clear(c); else D.Clear(c); }
+
+        public void FillPath(Brush b, GraphicsPath p)
+        {
+            if (G != null) { G.FillPath(b, p); return; }
+            Sync(true);
+            RRInfo rr;
+            if (rrTable.TryGetValue(p, out rr)) { using (var br = D.BrushFor(b, this)) if (br.Ok) { if (rr.Rad <= 0.25f) D.FillRect(rr.R, br.P); else D.FillRR(rr.R, rr.Rad, br.P); } return; }
+            IntPtr geo = D.Geometry(p, true); if (geo == IntPtr.Zero) return;
+            using (var br = D.BrushFor(b, this)) if (br.Ok) D.FillGeo(geo, br.P);
+            D2DCore.Release(geo);
+        }
+        public void DrawPath(Pen pen, GraphicsPath p)
+        {
+            if (G != null) { G.DrawPath(pen, p); return; }
+            Sync(true);
+            RRInfo rr;
+            if (rrTable.TryGetValue(p, out rr)) { using (var br = D.PenBrush(pen)) if (br.Ok) { if (rr.Rad <= 0.25f) D.DrawRect(rr.R, br.P, pen.Width, D.Stroke(pen)); else D.DrawRR(rr.R, rr.Rad, br.P, pen.Width, D.Stroke(pen)); } return; }
+            IntPtr geo = D.Geometry(p, false); if (geo == IntPtr.Zero) return;
+            using (var br = D.PenBrush(pen)) if (br.Ok) D.DrawGeo(geo, br.P, pen.Width, D.Stroke(pen));
+            D2DCore.Release(geo);
+        }
+        public void FillRectangle(Brush b, RectangleF r)
+        {
+            if (G != null) { G.FillRectangle(b, r); return; }
+            Sync(true);
+            using (var br = D.BrushFor(b, this)) if (br.Ok) D.FillRect(r, br.P);
+        }
+        public void FillRectangle(Brush b, Rectangle r) { FillRectangle(b, (RectangleF)r); }
+        public void FillRectangle(Brush b, float x, float y, float w, float h) { FillRectangle(b, new RectangleF(x, y, w, h)); }
+        public void FillRectangle(Brush b, int x, int y, int w, int h) { FillRectangle(b, new RectangleF(x, y, w, h)); }
+        public void DrawRectangle(Pen pen, float x, float y, float w, float h)
+        {
+            if (G != null) { G.DrawRectangle(pen, x, y, w, h); return; }
+            Sync(true);
+            using (var br = D.PenBrush(pen)) if (br.Ok) D.DrawRect(new RectangleF(x, y, w, h), br.P, pen.Width, D.Stroke(pen));
+        }
+        public void DrawRectangle(Pen pen, Rectangle r) { DrawRectangle(pen, r.X, r.Y, r.Width, r.Height); }
+        public void FillEllipse(Brush b, RectangleF r)
+        {
+            if (G != null) { G.FillEllipse(b, r); return; }
+            Sync(true);
+            using (var br = D.BrushFor(b, this)) if (br.Ok) D.FillEllipse(r, br.P);
+        }
+        public void FillEllipse(Brush b, float x, float y, float w, float h) { FillEllipse(b, new RectangleF(x, y, w, h)); }
+        public void DrawEllipse(Pen pen, RectangleF r)
+        {
+            if (G != null) { G.DrawEllipse(pen, r); return; }
+            Sync(true);
+            using (var br = D.PenBrush(pen)) if (br.Ok) D.DrawEllipse(r, br.P, pen.Width, D.Stroke(pen));
+        }
+        public void DrawEllipse(Pen pen, float x, float y, float w, float h) { DrawEllipse(pen, new RectangleF(x, y, w, h)); }
+        public void DrawLine(Pen pen, float x1, float y1, float x2, float y2)
+        {
+            if (G != null) { G.DrawLine(pen, x1, y1, x2, y2); return; }
+            Sync(true);
+            using (var br = D.PenBrush(pen)) if (br.Ok) D.DrawLine(x1, y1, x2, y2, br.P, pen.Width, D.Stroke(pen));
+        }
+        public void DrawLine(Pen pen, PointF a, PointF b) { DrawLine(pen, a.X, a.Y, b.X, b.Y); }
+        void ViaPath(Action<GraphicsPath> build, Pen pen, Brush fill)
+        {
+            using (var gp = new GraphicsPath()) { build(gp); if (fill != null) FillPath(fill, gp); else DrawPath(pen, gp); }
+        }
+        public void DrawLines(Pen pen, PointF[] pts) { if (G != null) { G.DrawLines(pen, pts); return; } ViaPath(gp => gp.AddLines(pts), pen, null); }
+        public void DrawPolygon(Pen pen, PointF[] pts) { if (G != null) { G.DrawPolygon(pen, pts); return; } ViaPath(gp => gp.AddPolygon(pts), pen, null); }
+        public void FillPolygon(Brush b, PointF[] pts) { if (G != null) { G.FillPolygon(b, pts); return; } ViaPath(gp => gp.AddPolygon(pts), null, b); }
+        public void DrawArc(Pen pen, float x, float y, float w, float h, float start, float sweep) { if (G != null) { G.DrawArc(pen, x, y, w, h, start, sweep); return; } ViaPath(gp => gp.AddArc(x, y, w, h, start, sweep), pen, null); }
+
+        // ---- pictures
+        public void DrawImage(Image img, RectangleF dst)
+        {
+            if (G != null) { G.DrawImage(img, dst); return; }
+            Pic(img, dst, new RectangleF(0, 0, img.Width, img.Height), 1f);
+        }
+        public void DrawImage(Image img, Rectangle dst) { if (G != null) { G.DrawImage(img, dst); return; } DrawImage(img, (RectangleF)dst); }
+        public void DrawImage(Image img, float x, float y, float w, float h) { if (G != null) { G.DrawImage(img, x, y, w, h); return; } DrawImage(img, new RectangleF(x, y, w, h)); }
+        public void DrawImage(Image img, Rectangle dst, float sx, float sy, float sw, float sh, GraphicsUnit u)
+        {
+            if (G != null) { G.DrawImage(img, dst, sx, sy, sw, sh, u); return; }
+            Pic(img, dst, new RectangleF(sx, sy, sw, sh), 1f);
+        }
+        public void DrawImage(Image img, Rectangle dst, float sx, float sy, float sw, float sh, GraphicsUnit u, ImageAttributes ia)
+        {
+            if (G != null) { G.DrawImage(img, dst, sx, sy, sw, sh, u, ia); return; }
+            Pic(img, dst, new RectangleF(sx, sy, sw, sh), AlphaOf(ia));
+        }
+        public void DrawImage(Image img, Rectangle dst, int sx, int sy, int sw, int sh, GraphicsUnit u, ImageAttributes ia)
+        {
+            if (G != null) { G.DrawImage(img, dst, sx, sy, sw, sh, u, ia); return; }
+            Pic(img, dst, new RectangleF(sx, sy, sw, sh), AlphaOf(ia));
+        }
+        public void DrawImage(Image img, PointF[] pts, RectangleF src, GraphicsUnit u, ImageAttributes ia)
+        {
+            if (G != null) { G.DrawImage(img, pts, src, u, ia); return; }
+            // a parallelogram: the picture is placed by a transform that maps its corners onto the three points
+            float sw = Math.Max(1e-3f, src.Width), sh = Math.Max(1e-3f, src.Height);
+            using (var pm2 = new Matrix((pts[1].X - pts[0].X) / sw, (pts[1].Y - pts[0].Y) / sw, (pts[2].X - pts[0].X) / sh, (pts[2].Y - pts[0].Y) / sh, pts[0].X, pts[0].Y))
+            {
+                var keep = m.Clone();
+                m.Multiply(pm2, MatrixOrder.Prepend); mDirty = elDirty = true;
+                Pic(img, new RectangleF(0, 0, sw, sh), src, AlphaOf(ia));
+                m.Dispose(); m = keep; mDirty = elDirty = true;
+            }
+        }
+        public void DrawImageUnscaled(Image img, int x, int y)
+        {
+            if (G != null) { G.DrawImageUnscaled(img, x, y); return; }
+            Pic(img, new RectangleF(x, y, img.Width, img.Height), new RectangleF(0, 0, img.Width, img.Height), 1f);
+        }
+        // a picture with a see-through amount (used by the text and picture caches)
+        public void DrawImageAlpha(Image img, RectangleF dst, float alpha, ImageAttributes gdiAttr)
+        {
+            if (G != null)
+            {
+                if (alpha >= 0.998f) { G.DrawImage(img, dst); return; }
+                gdiAttr.SetColorMatrix(new ColorMatrix { Matrix33 = alpha });
+                G.DrawImage(img, new[] { dst.Location, new PointF(dst.Right, dst.Y), new PointF(dst.X, dst.Bottom) }, new RectangleF(0, 0, img.Width, img.Height), GraphicsUnit.Pixel, gdiAttr);
+                return;
+            }
+            Pic(img, dst, new RectangleF(0, 0, img.Width, img.Height), alpha);
+        }
+        void Pic(Image img, RectangleF dst, RectangleF src, float alpha)
+        {
+            if (img == null || alpha <= 0.002f || dst.Width <= 0 || dst.Height <= 0) return;
+            Sync(false);
+            IntPtr bmp = D.BitmapFor(img, VerOf(img));
+            if (bmp == IntPtr.Zero) return;
+            D.DrawBitmap(bmp, dst, src, Math.Min(1f, alpha), im == InterpolationMode.NearestNeighbor ? 0 : 1);
+        }
+
+        // ---- text (only the few places that do not use the text cache)
+        public SizeF MeasureString(string s, Font f, PointF at, StringFormat sf) { return G != null ? G.MeasureString(s, f, at, sf) : mg.MeasureString(s, f, at, sf); }
+        public void DrawString(string s, Font f, Brush b, float x, float y, StringFormat sf)
+        {
+            if (G != null) { G.DrawString(s, f, b, x, y, sf); return; }
+            var sz = mg.MeasureString(s, f, PointF.Empty, sf);
+            TextPic(s, f, b, new RectangleF(x, y, sz.Width + 4, sz.Height + 4), sf, false);
+        }
+        public void DrawString(string s, Font f, Brush b, RectangleF r, StringFormat sf)
+        {
+            if (G != null) { G.DrawString(s, f, b, r, sf); return; }
+            TextPic(s, f, b, r, sf, true);
+        }
+        void TextPic(string s, Font f, Brush b, RectangleF r, StringFormat sf, bool boxed)
+        {
+            var sb = b as SolidBrush; if (sb == null || string.IsNullOrEmpty(s) || r.Width < 1 || r.Height < 1) return;
+            var e = m.Elements; float k = (float)Math.Sqrt(e[0] * e[0] + e[1] * e[1]); if (k < 0.05f) return;
+            string key = s + "|" + f.Name + f.Size + f.Style + "|" + sb.Color.ToArgb() + "|" + r.Width + "x" + r.Height + "|" + k + (sf != null ? "|" + (int)sf.Alignment + (int)sf.FormatFlags : "");
+            var bmp = D.TextBitmap(key, () =>
+            {
+                var bm = new Bitmap(Math.Max(1, (int)Math.Ceiling(r.Width * k)), Math.Max(1, (int)Math.Ceiling(r.Height * k)), PixelFormat.Format32bppPArgb);
+                using (var tg = Gfx.Open(bm))
+                {
+                    tg.TextRenderingHint = TextRenderingHint.AntiAlias; tg.ScaleTransform(k, k);
+                    using (var tb = new SolidBrush(sb.Color))
+                    {
+                        if (boxed) tg.DrawString(s, f, tb, new RectangleF(0, 0, r.Width, r.Height), sf);
+                        else tg.DrawString(s, f, tb, 0, 0, sf);
+                    }
+                }
+                return bm;
+            });
+            if (bmp != null) Pic(bmp, r, new RectangleF(0, 0, bmp.Width, bmp.Height), 1f);
+        }
+    }
+
+    // ---- the graphics card side of Gfx: Direct2D through its COM tables
+    sealed class D2DCore : IDisposable
+    {
+        [StructLayout(LayoutKind.Sequential)] public struct PixFmt { public int Format, Alpha; }
+        [StructLayout(LayoutKind.Sequential)] struct RTProps { public int Type; public PixFmt Px; public float DpiX, DpiY; public int Usage, MinLevel; }
+        [StructLayout(LayoutKind.Sequential)] struct HwndProps { public IntPtr Hwnd; public uint W, H; public int Present; }
+        [StructLayout(LayoutKind.Sequential)] struct BmpProps { public PixFmt Px; public float DpiX, DpiY; }
+        [StructLayout(LayoutKind.Sequential)] struct SizeU { public uint W, H; }
+        [StructLayout(LayoutKind.Sequential)] struct RectF { public float L, T, R, B; public RectF(RectangleF r) { L = r.Left; T = r.Top; R = r.Right; B = r.Bottom; } }
+        [StructLayout(LayoutKind.Sequential)] struct Pt { public float X, Y; public Pt(float x, float y) { X = x; Y = y; } public Pt(PointF p) { X = p.X; Y = p.Y; } }
+        [StructLayout(LayoutKind.Sequential)] struct ColorF { public float R, G, B, A; public ColorF(Color c) { R = c.R / 255f; G = c.G / 255f; B = c.B / 255f; A = c.A / 255f; } }
+        [StructLayout(LayoutKind.Sequential)] struct Mat { public float M11, M12, M21, M22, Dx, Dy; }
+        [StructLayout(LayoutKind.Sequential)] struct RRect { public RectF R; public float Rx, Ry; }
+        [StructLayout(LayoutKind.Sequential)] struct Ell { public Pt C; public float Rx, Ry; }
+        [StructLayout(LayoutKind.Sequential)] struct Bez { public Pt A, B, C; }
+        [StructLayout(LayoutKind.Sequential)] struct StrokeProps { public int StartCap, EndCap, DashCap, LineJoin; public float MiterLimit; public int DashStyle; public float DashOffset; }
+        [StructLayout(LayoutKind.Sequential)] struct BrushProps { public float Opacity; public Mat T; }
+        [StructLayout(LayoutKind.Sequential)] struct BmpBrushProps { public int ExtX, ExtY, Interp; }
+        [StructLayout(LayoutKind.Sequential)] struct Stop { public float Pos; public ColorF C; }
+        [StructLayout(LayoutKind.Sequential)] struct LinProps { public Pt A, B; }
+        [StructLayout(LayoutKind.Sequential)] struct RadProps { public Pt C, O; public float Rx, Ry; }
+        [StructLayout(LayoutKind.Sequential)] struct LayerParams { public RectF Bounds; public IntPtr Mask; public int MaskAA; public Mat MaskT; public float Opacity; public IntPtr OpBrush; public int Options; }
+
+        const CallingConvention SC = CallingConvention.StdCall;
+        [DllImport("d2d1.dll")] static extern int D2D1CreateFactory(int type, ref Guid riid, IntPtr options, out IntPtr factory);
+        [UnmanagedFunctionPointer(SC)] delegate uint ReleaseFn(IntPtr self);
+        [UnmanagedFunctionPointer(SC)] delegate int CreateHwndRTFn(IntPtr self, ref RTProps rt, ref HwndProps hw, out IntPtr target);
+        [UnmanagedFunctionPointer(SC)] delegate int CreatePathGeoFn(IntPtr self, out IntPtr geo);
+        [UnmanagedFunctionPointer(SC)] delegate int CreateStrokeFn(IntPtr self, ref StrokeProps p, IntPtr dashes, uint n, out IntPtr st);
+        [UnmanagedFunctionPointer(SC)] delegate int CreateBitmapFn(IntPtr self, SizeU size, IntPtr src, uint pitch, ref BmpProps props, out IntPtr bmp);
+        [UnmanagedFunctionPointer(SC)] delegate int CreateBmpBrushFn(IntPtr self, IntPtr bmp, ref BmpBrushProps bp, ref BrushProps p, out IntPtr brush);
+        [UnmanagedFunctionPointer(SC)] delegate int CreateSolidFn(IntPtr self, ref ColorF c, IntPtr props, out IntPtr brush);
+        [UnmanagedFunctionPointer(SC)] delegate int CreateStopsFn(IntPtr self, [In] Stop[] stops, uint n, int gamma, int extend, out IntPtr coll);
+        [UnmanagedFunctionPointer(SC)] delegate int CreateLinFn(IntPtr self, ref LinProps lp, IntPtr props, IntPtr stops, out IntPtr brush);
+        [UnmanagedFunctionPointer(SC)] delegate int CreateRadFn(IntPtr self, ref RadProps rp, IntPtr props, IntPtr stops, out IntPtr brush);
+        [UnmanagedFunctionPointer(SC)] delegate int CreateLayerFn(IntPtr self, IntPtr size, out IntPtr layer);
+        [UnmanagedFunctionPointer(SC)] delegate void DrawLineFn(IntPtr self, Pt a, Pt b, IntPtr brush, float w, IntPtr st);
+        [UnmanagedFunctionPointer(SC)] delegate void DrawRectFn(IntPtr self, ref RectF r, IntPtr brush, float w, IntPtr st);
+        [UnmanagedFunctionPointer(SC)] delegate void FillRectFn(IntPtr self, ref RectF r, IntPtr brush);
+        [UnmanagedFunctionPointer(SC)] delegate void DrawRRFn(IntPtr self, ref RRect r, IntPtr brush, float w, IntPtr st);
+        [UnmanagedFunctionPointer(SC)] delegate void FillRRFn(IntPtr self, ref RRect r, IntPtr brush);
+        [UnmanagedFunctionPointer(SC)] delegate void DrawEllFn(IntPtr self, ref Ell e, IntPtr brush, float w, IntPtr st);
+        [UnmanagedFunctionPointer(SC)] delegate void FillEllFn(IntPtr self, ref Ell e, IntPtr brush);
+        [UnmanagedFunctionPointer(SC)] delegate void DrawGeoFn(IntPtr self, IntPtr geo, IntPtr brush, float w, IntPtr st);
+        [UnmanagedFunctionPointer(SC)] delegate void FillGeoFn(IntPtr self, IntPtr geo, IntPtr brush, IntPtr opBrush);
+        [UnmanagedFunctionPointer(SC)] delegate void DrawBitmapFn(IntPtr self, IntPtr bmp, ref RectF dst, float opacity, int interp, ref RectF src);
+        [UnmanagedFunctionPointer(SC)] delegate void SetTransformFn(IntPtr self, ref Mat m);
+        [UnmanagedFunctionPointer(SC)] delegate void SetIntFn(IntPtr self, int v);
+        [UnmanagedFunctionPointer(SC)] delegate void PushLayerFn(IntPtr self, ref LayerParams p, IntPtr layer);
+        [UnmanagedFunctionPointer(SC)] delegate void VoidFn(IntPtr self);
+        [UnmanagedFunctionPointer(SC)] delegate void PushAxisFn(IntPtr self, ref RectF r, int aa);
+        [UnmanagedFunctionPointer(SC)] delegate void ClearFn(IntPtr self, ref ColorF c);
+        [UnmanagedFunctionPointer(SC)] delegate int EndDrawFn(IntPtr self, IntPtr t1, IntPtr t2);
+        [UnmanagedFunctionPointer(SC)] delegate int ResizeFn(IntPtr self, ref SizeU size);
+        [UnmanagedFunctionPointer(SC)] delegate void SetColorFn(IntPtr self, ref ColorF c);
+        [UnmanagedFunctionPointer(SC)] delegate void SetFloatFn(IntPtr self, float v);
+        [UnmanagedFunctionPointer(SC)] delegate int OpenFn(IntPtr self, out IntPtr sink);
+        [UnmanagedFunctionPointer(SC)] delegate void BeginFigFn(IntPtr self, Pt p, int begin);
+        [UnmanagedFunctionPointer(SC)] delegate void AddLineFn(IntPtr self, Pt p);
+        [UnmanagedFunctionPointer(SC)] delegate void AddBezFn(IntPtr self, ref Bez b);
+        [UnmanagedFunctionPointer(SC)] delegate int CloseFn(IntPtr self);
+
+        static IntPtr Fn(IntPtr obj, int index) { return Marshal.ReadIntPtr(Marshal.ReadIntPtr(obj), index * IntPtr.Size); }
+        static T Slot<T>(IntPtr obj, int index) where T : class { return (T)(object)Marshal.GetDelegateForFunctionPointer(Fn(obj, index), typeof(T)); }
+        public static void Release(IntPtr o) { if (o != IntPtr.Zero) try { Slot<ReleaseFn>(o, 2)(o); } catch { } }
+
+        readonly IntPtr hwnd; IntPtr factory, target, solid, layer; uint tw, th;
+        public bool Ok { get; private set; }
+        public string Why = "", Kind = "";
+        int resets;
+        public bool InFrame;
+
+        // the target's functions, looked up once (looking them up for every call would cost more than the drawing)
+        DrawLineFn dLine; DrawRectFn dRect; FillRectFn fRect; DrawRRFn dRR; FillRRFn fRR; DrawEllFn dEll; FillEllFn fEll;
+        DrawGeoFn dGeo; FillGeoFn fGeo; DrawBitmapFn dBmp; SetTransformFn setT; SetIntFn setAA; PushLayerFn pushL; VoidFn popL;
+        PushAxisFn pushA; VoidFn popA; ClearFn clear; VoidFn begin; EndDrawFn end; SetColorFn solidColor; CreateBitmapFn mkBmp;
+        CreatePathGeoFn mkGeo; CreateStrokeFn mkStroke; CreateSolidFn mkSolid; CreateStopsFn mkStops; CreateLinFn mkLin; CreateRadFn mkRad; CreateBmpBrushFn mkBmpBrush;
+        OpenFn openGeo; BeginFigFn sinkBegin; AddLineFn sinkLine; AddBezFn sinkBez; SetIntFn sinkEnd; CloseFn sinkClose; SetIntFn sinkFill;
+
+        public D2DCore(IntPtr hwnd)
+        {
+            this.hwnd = hwnd;
+            try
+            {
+                var iid = new Guid("06152247-6f50-465a-9245-118bfd3b6007"); // ID2D1Factory
+                int hr = D2D1CreateFactory(0, ref iid, IntPtr.Zero, out factory);
+                if (hr < 0 || factory == IntPtr.Zero) { Why = "no factory, 0x" + hr.ToString("X8"); return; }
+                mkGeo = Slot<CreatePathGeoFn>(factory, 10); mkStroke = Slot<CreateStrokeFn>(factory, 11);
+                Ok = true;
+            }
+            catch (Exception ex) { Why = ex.GetType().Name; Ok = false; }
+        }
+
+        bool MakeTarget(uint w, uint h)
+        {
+            DropDevice();
+            var hp = new HwndProps { Hwnd = hwnd, W = w, H = h, Present = 3 }; // keep what is on screen between frames (only the changed part is drawn), do not wait
+            foreach (int type in new[] { 2 })   // the graphics card only: without one, the processor draws the old way (Hardware acceleration off)
+            {
+                var rp = new RTProps { Type = type, Px = new PixFmt { Format = 87, Alpha = 3 }, DpiX = 96, DpiY = 96 };
+                int hr = Slot<CreateHwndRTFn>(factory, 14)(factory, ref rp, ref hp, out target);
+                if (hr >= 0 && target != IntPtr.Zero)
+                {
+                    Kind = type == 2 ? "graphics card" : "software"; tw = w; th = h;
+                    mkBmp = Slot<CreateBitmapFn>(target, 4); mkBmpBrush = Slot<CreateBmpBrushFn>(target, 7); mkSolid = Slot<CreateSolidFn>(target, 8);
+                    mkStops = Slot<CreateStopsFn>(target, 9); mkLin = Slot<CreateLinFn>(target, 10); mkRad = Slot<CreateRadFn>(target, 11);
+                    dLine = Slot<DrawLineFn>(target, 15); dRect = Slot<DrawRectFn>(target, 16); fRect = Slot<FillRectFn>(target, 17);
+                    dRR = Slot<DrawRRFn>(target, 18); fRR = Slot<FillRRFn>(target, 19); dEll = Slot<DrawEllFn>(target, 20); fEll = Slot<FillEllFn>(target, 21);
+                    dGeo = Slot<DrawGeoFn>(target, 22); fGeo = Slot<FillGeoFn>(target, 23); dBmp = Slot<DrawBitmapFn>(target, 26);
+                    setT = Slot<SetTransformFn>(target, 30); setAA = Slot<SetIntFn>(target, 32);
+                    pushL = Slot<PushLayerFn>(target, 40); popL = Slot<VoidFn>(target, 41); pushA = Slot<PushAxisFn>(target, 45); popA = Slot<VoidFn>(target, 46);
+                    clear = Slot<ClearFn>(target, 47); begin = Slot<VoidFn>(target, 48); end = Slot<EndDrawFn>(target, 49);
+                    var c = new ColorF(Color.White);
+                    if (mkSolid(target, ref c, IntPtr.Zero, out solid) < 0) { Why = "no brush"; return false; }
+                    solidColor = Slot<SetColorFn>(solid, 8);
+                    if (Slot<CreateLayerFn>(target, 13)(target, IntPtr.Zero, out layer) < 0) layer = IntPtr.Zero;
+                    Paths.Trace("Direct2D drawing ready: " + Kind + ", " + w + "x" + h);
+                    return true;
+                }
+                Why = "no target, 0x" + hr.ToString("X8");
+            }
+            return false;
+        }
+
+        // everything that belongs to the card (pictures, brushes): dropped when the card resets or the target is made again
+        void DropDevice()
+        {
+            foreach (var b in bitmaps.Values) Release(b.P); bitmaps.Clear();
+            foreach (var s in strokes.Values) Release(s); strokes.Clear();
+            foreach (var t in texts.Values) t.Dispose(); texts.Clear();
+            Release(solid); solid = IntPtr.Zero; Release(layer); layer = IntPtr.Zero;
+            Release(target); target = IntPtr.Zero;
+        }
+
+        public void Prepare(int w, int h) { try { if (Ok && target == IntPtr.Zero && w > 0 && h > 0 && !MakeTarget((uint)w, (uint)h)) Ok = false; } catch (Exception ex) { Why = ex.GetType().Name; Ok = false; } }
+        // ---- a frame
+        public bool Begin(int winW, int winH, out bool fresh)
+        {
+            fresh = false;
+            if (!Ok || winW <= 0 || winH <= 0) return false;
+            uint ww = (uint)winW, wh = (uint)winH;
+            if (target == IntPtr.Zero) { if (!MakeTarget(ww, wh)) { Ok = false; return false; } fresh = true; }
+            else if (tw != ww || th != wh)
+            {
+                var sz = new SizeU { W = ww, H = wh };
+                if (Slot<ResizeFn>(target, 58)(target, ref sz) < 0) { if (!MakeTarget(ww, wh)) { Ok = false; return false; } }
+                tw = ww; th = wh; fresh = true;
+            }
+            begin(target); InFrame = true; frame++;
+            var id = new Mat { M11 = 1, M22 = 1 }; setT(target, ref id);
+            setAA(target, 0);
+            return true;
+        }
+        // false: drawing on the card failed for good (the caller goes back to the processor)
+        public bool End(out bool lost)
+        {
+            lost = false; InFrame = false;
+            int hr = end(target, IntPtr.Zero, IntPtr.Zero);
+            if (frame % 120 == 0) Sweep();
+            if ((uint)hr == 0x8899000C) // the card was reset (driver update, sleep...): made again on the next frame
+            {
+                DropDevice(); lost = true;
+                if (++resets > 5) { Why = "the graphics card keeps resetting"; Ok = false; return false; }
+                return true;
+            }
+            resets = 0;
+            if (hr < 0) { Why = "draw failed, 0x" + hr.ToString("X8"); Ok = false; return false; }
+            return true;
+        }
+
+        // ---- state
+        public void SetTransform(float a, float b, float c, float d, float e, float f) { var mt = new Mat { M11 = a, M12 = b, M21 = c, M22 = d, Dx = e, Dy = f }; setT(target, ref mt); }
+        public void SetAA(bool on) { setAA(target, on ? 0 : 1); }
+        public void PushAxis(RectangleF r) { var rf = new RectF(r); pushA(target, ref rf, 1); } // aliased: clips land on whole pixels like GDI+
+        public void PopAxis() { popA(target); }
+        public void PushLayer(IntPtr geo, bool aa)
+        {
+            var lp = new LayerParams { Bounds = new RectF { L = -1e7f, T = -1e7f, R = 1e7f, B = 1e7f }, Mask = geo, MaskAA = aa ? 0 : 1, MaskT = new Mat { M11 = 1, M22 = 1 }, Opacity = 1, OpBrush = IntPtr.Zero, Options = 0 };
+            pushL(target, ref lp, layer);
+        }
+        public void PopLayer() { popL(target); }
+        public void Clear(Color c) { var cf = new ColorF(c); clear(target, ref cf); }
+
+        // ---- shapes
+        public void FillRect(RectangleF r, IntPtr b) { var rf = new RectF(r); fRect(target, ref rf, b); }
+        public void DrawRect(RectangleF r, IntPtr b, float w, IntPtr st) { var rf = new RectF(r); dRect(target, ref rf, b, w, st); }
+        public void FillRR(RectangleF r, float rad, IntPtr b) { rad = Math.Min(rad, Math.Min(r.Width, r.Height) / 2); var rr = new RRect { R = new RectF(r), Rx = rad, Ry = rad }; fRR(target, ref rr, b); }
+        public void DrawRR(RectangleF r, float rad, IntPtr b, float w, IntPtr st) { rad = Math.Min(rad, Math.Min(r.Width, r.Height) / 2); var rr = new RRect { R = new RectF(r), Rx = rad, Ry = rad }; dRR(target, ref rr, b, w, st); }
+        public void FillEllipse(RectangleF r, IntPtr b) { var e = new Ell { C = new Pt(r.X + r.Width / 2, r.Y + r.Height / 2), Rx = r.Width / 2, Ry = r.Height / 2 }; fEll(target, ref e, b); }
+        public void DrawEllipse(RectangleF r, IntPtr b, float w, IntPtr st) { var e = new Ell { C = new Pt(r.X + r.Width / 2, r.Y + r.Height / 2), Rx = r.Width / 2, Ry = r.Height / 2 }; dEll(target, ref e, b, w, st); }
+        public void DrawLine(float x1, float y1, float x2, float y2, IntPtr b, float w, IntPtr st) { dLine(target, new Pt(x1, y1), new Pt(x2, y2), b, w, st); }
+        public void FillGeo(IntPtr geo, IntPtr b) { fGeo(target, geo, b, IntPtr.Zero); }
+        public void DrawGeo(IntPtr geo, IntPtr b, float w, IntPtr st) { dGeo(target, geo, b, w, st); }
+
+        // a GDI+ path as a card shape (released by the caller)
+        public IntPtr Geometry(GraphicsPath p, bool filled)
+        {
+            IntPtr geo, sink;
+            if (mkGeo(factory, out geo) < 0 || geo == IntPtr.Zero) return IntPtr.Zero;
+            if (openGeo == null) openGeo = Slot<OpenFn>(geo, 17);
+            if (openGeo(geo, out sink) < 0 || sink == IntPtr.Zero) { Release(geo); return IntPtr.Zero; }
+            if (sinkBegin == null)
+            {
+                sinkFill = Slot<SetIntFn>(sink, 3); sinkBegin = Slot<BeginFigFn>(sink, 5); sinkEnd = Slot<SetIntFn>(sink, 8);
+                sinkClose = Slot<CloseFn>(sink, 9); sinkLine = Slot<AddLineFn>(sink, 10); sinkBez = Slot<AddBezFn>(sink, 11);
+            }
+            try
+            {
+                if (p.PointCount == 0) { sinkClose(sink); Release(sink); return geo; }
+                sinkFill(sink, p.FillMode == FillMode.Winding ? 1 : 0);
+                var pts = p.PathPoints; var types = p.PathTypes;
+                bool open = false; int fb = filled ? 0 : 1;
+                for (int i = 0; i < pts.Length; )
+                {
+                    int t = types[i] & 0x07;
+                    if (t == 0) { if (open) sinkEnd(sink, 0); sinkBegin(sink, new Pt(pts[i]), fb); open = true; if ((types[i] & 0x80) != 0) { sinkEnd(sink, 1); open = false; } i++; continue; }
+                    if (!open) { sinkBegin(sink, new Pt(pts[i]), fb); open = true; }
+                    if (t == 3 && i + 2 < pts.Length)
+                    {
+                        var bz = new Bez { A = new Pt(pts[i]), B = new Pt(pts[i + 1]), C = new Pt(pts[i + 2]) };
+                        sinkBez(sink, ref bz);
+                        bool close = (types[i + 2] & 0x80) != 0; i += 3;
+                        if (close) { sinkEnd(sink, 1); open = false; }
+                        continue;
+                    }
+                    sinkLine(sink, new Pt(pts[i]));
+                    bool cl = (types[i] & 0x80) != 0; i++;
+                    if (cl) { sinkEnd(sink, 1); open = false; }
+                }
+                if (open) sinkEnd(sink, 0);
+                sinkClose(sink);
+            }
+            catch { Release(sink); Release(geo); return IntPtr.Zero; }
+            Release(sink);
+            return geo;
+        }
+
+        // ---- line styles (round ends and corners), kept
+        readonly Dictionary<int, IntPtr> strokes = new Dictionary<int, IntPtr>();
+        public IntPtr Stroke(Pen pen)
+        {
+            int sc = Cap(pen.StartCap), ec = Cap(pen.EndCap), lj = pen.LineJoin == LineJoin.Round ? 2 : pen.LineJoin == LineJoin.Bevel ? 1 : 3;
+            if (sc == 0 && ec == 0 && lj == 3) return IntPtr.Zero; // the default
+            int key = sc | (ec << 4) | (lj << 8);
+            IntPtr st;
+            if (strokes.TryGetValue(key, out st)) return st;
+            var sp = new StrokeProps { StartCap = sc, EndCap = ec, DashCap = 0, LineJoin = lj, MiterLimit = 10, DashStyle = 0 };
+            if (mkStroke(factory, ref sp, IntPtr.Zero, 0, out st) < 0) st = IntPtr.Zero;
+            strokes[key] = st; return st;
+        }
+        static int Cap(LineCap c) { return c == LineCap.Round ? 2 : c == LineCap.Square ? 1 : c == LineCap.Triangle ? 3 : 0; }
+
+        // ---- brushes: the solid one is reused (its color is changed); gradients and pictures are made for the call
+        public struct BrushUse : IDisposable
+        {
+            public IntPtr P; public bool Ok; public bool Own;
+            public void Dispose() { if (Own) Release(P); }
+        }
+        public BrushUse PenBrush(Pen pen)
+        {
+            if (pen.PenType == PenType.SolidColor) { var c = new ColorF(pen.Color); solidColor(solid, ref c); return new BrushUse { P = solid, Ok = pen.Color.A > 0 }; }
+            var b = pen.Brush; var u = BrushFor(b, null);
+            if (!(b is SolidBrush) || u.P != solid) { } // a gradient pen: its own brush, released by the caller
+            b.Dispose(); return u;
+        }
+        public BrushUse BrushFor(Brush b, Gfx gfx)
+        {
+            var sb = b as SolidBrush;
+            if (sb != null) { var c = new ColorF(sb.Color); solidColor(solid, ref c); return new BrushUse { P = solid, Ok = sb.Color.A > 0 }; }
+            try
+            {
+                var lb = b as LinearGradientBrush;
+                if (lb != null) return Linear(lb);
+                var pb = b as PathGradientBrush;
+                if (pb != null) return Radial(pb);
+                var tb = b as TextureBrush;
+                if (tb != null) return Texture(tb);
+            }
+            catch (Exception ex) { if (!brushLogged) { brushLogged = true; Paths.Log(ex, "card brush"); } }
+            return new BrushUse();
+        }
+        bool brushLogged;
+        BrushUse Linear(LinearGradientBrush lb)
+        {
+            var cols = lb.LinearColors; var r = lb.Rectangle;
+            LinInfo li = Gfx.LinOf(lb) ?? new LinInfo { A = new PointF(r.Left, r.Y + r.Height / 2), B = new PointF(r.Right, r.Y + r.Height / 2) };
+            var stops = new[] { new Stop { Pos = 0, C = new ColorF(cols[0]) }, new Stop { Pos = 1, C = new ColorF(cols[1]) } };
+            IntPtr coll; if (mkStops(target, stops, 2, 0, 0, out coll) < 0) return new BrushUse();
+            var lp = new LinProps { A = new Pt(li.A), B = new Pt(li.B) };
+            IntPtr br; int hr = mkLin(target, ref lp, IntPtr.Zero, coll, out br); Release(coll);
+            return hr < 0 ? new BrushUse() : new BrushUse { P = br, Ok = true, Own = true };
+        }
+        BrushUse Radial(PathGradientBrush pb)
+        {
+            var r = pb.Rectangle; var cp = pb.CenterPoint;
+            var list = new List<Stop>();
+            ColorBlend cb = null; try { cb = pb.InterpolationColors; if (cb != null && (cb.Colors == null || cb.Colors.Length < 2)) cb = null; } catch { cb = null; }
+            if (cb != null)
+                for (int i = cb.Colors.Length - 1; i >= 0; i--) list.Add(new Stop { Pos = 1 - cb.Positions[i], C = new ColorF(cb.Colors[i]) }); // GDI+ counts from the edge in
+            else
+            {
+                var sc = pb.SurroundColors;
+                list.Add(new Stop { Pos = 0, C = new ColorF(pb.CenterColor) });
+                list.Add(new Stop { Pos = 1, C = new ColorF(sc != null && sc.Length > 0 ? sc[0] : Color.Transparent) });
+            }
+            var arr = list.ToArray();
+            IntPtr coll; if (mkStops(target, arr, (uint)arr.Length, 0, 0, out coll) < 0) return new BrushUse();
+            float cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
+            var rp = new RadProps { C = new Pt(cx, cy), O = new Pt(cp.X - cx, cp.Y - cy), Rx = r.Width / 2, Ry = r.Height / 2 };
+            IntPtr br; int hr = mkRad(target, ref rp, IntPtr.Zero, coll, out br); Release(coll);
+            return hr < 0 ? new BrushUse() : new BrushUse { P = br, Ok = true, Own = true };
+        }
+        BrushUse Texture(TextureBrush tb)
+        {
+            var ti = Gfx.TexOf(tb);
+            if (ti == null || ti.Img == null) return new BrushUse();
+            IntPtr bmp = BitmapFor(ti.Img, 0); if (bmp == IntPtr.Zero) return new BrushUse();
+            var e = tb.Transform.Elements;
+            int ext = tb.WrapMode == WrapMode.Clamp ? 0 : tb.WrapMode == WrapMode.Tile ? 1 : 2;
+            var bbp = new BmpBrushProps { ExtX = ext, ExtY = ext, Interp = 1 };
+            var bp = new BrushProps { Opacity = ti.Alpha, T = new Mat { M11 = e[0], M12 = e[1], M21 = e[2], M22 = e[3], Dx = e[4], Dy = e[5] } };
+            IntPtr br; if (mkBmpBrush(target, bmp, ref bbp, ref bp, out br) < 0) return new BrushUse();
+            return new BrushUse { P = br, Ok = true, Own = true };
+        }
+
+        // ---- pictures: each GDI+ picture is copied to the card once (again only when it is drawn into)
+        sealed class CardBmp { public IntPtr P; public float Ver; public long Used; public int W, H; }
+        readonly Dictionary<Image, CardBmp> bitmaps = new Dictionary<Image, CardBmp>();
+        long frame; long uploadBytes;
+        public IntPtr BitmapFor(Image img, float ver)
+        {
+            CardBmp cb;
+            if (bitmaps.TryGetValue(img, out cb))
+            {
+                if (cb.Ver == ver && cb.W == img.Width && cb.H == img.Height) { cb.Used = frame; return cb.P; }
+                Release(cb.P); bitmaps.Remove(img);
+            }
+            var bm = img as Bitmap; if (bm == null) return IntPtr.Zero;
+            int w = bm.Width, h = bm.Height; if (w <= 0 || h <= 0) return IntPtr.Zero;
+            BitmapData d = null; IntPtr p = IntPtr.Zero;
+            try
+            {
+                d = bm.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+                var props = new BmpProps { Px = new PixFmt { Format = 87, Alpha = 1 }, DpiX = 96, DpiY = 96 }; // premultiplied, like GDI+ PArgb
+                if (mkBmp(target, new SizeU { W = (uint)w, H = (uint)h }, d.Scan0, (uint)d.Stride, ref props, out p) < 0) p = IntPtr.Zero;
+            }
+            catch { p = IntPtr.Zero; }
+            finally { if (d != null) try { bm.UnlockBits(d); } catch { } }
+            if (p == IntPtr.Zero) return IntPtr.Zero;
+            bitmaps[img] = new CardBmp { P = p, Ver = ver, Used = frame, W = w, H = h };
+            uploadBytes += (long)w * h * 4;
+            return p;
+        }
+        public void DrawBitmap(IntPtr bmp, RectangleF dst, RectangleF src, float alpha, int interp)
+        {
+            var d = new RectF(dst); var s = new RectF(src);
+            dBmp(target, bmp, ref d, alpha, interp, ref s);
+        }
+        // pictures not drawn for a while leave the card (most are text the launcher no longer shows)
+        void Sweep()
+        {
+            var old = bitmaps.Where(kv => frame - kv.Value.Used > 600).Select(kv => kv.Key).ToList();
+            foreach (var k in old) { Release(bitmaps[k].P); bitmaps.Remove(k); }
+            if (texts.Count > 200) { foreach (var t in texts.Values) t.Dispose(); texts.Clear(); }
+        }
+        readonly Dictionary<string, Bitmap> texts = new Dictionary<string, Bitmap>();
+        public Bitmap TextBitmap(string key, Func<Bitmap> make)
+        {
+            Bitmap b; if (texts.TryGetValue(key, out b)) return b;
+            try { b = make(); } catch { return null; }
+            texts[key] = b; return b;
+        }
+
+        public void Dispose() { DropDevice(); Release(factory); factory = IntPtr.Zero; Ok = false; }
+    }
+
+    // ---- the graphics card's driver takes a few hundred ms to start the first time. It is started on its own
+    // thread while the launcher gets ready, so the first Direct2D frame does not freeze the opening animation.
+    static class GpuWarm
+    {
+        [DllImport("d3d11.dll")] static extern int D3D11CreateDevice(IntPtr adapter, int driverType, IntPtr software, uint flags, IntPtr levels, uint n, uint sdk, out IntPtr dev, out int level, out IntPtr ctx);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint ReleaseFn(IntPtr self);
+        static IntPtr dev, ctx; static System.Threading.Thread th;
+        public static void Start()
+        {
+            if (Type.GetType("Mono.Runtime") != null || Environment.GetEnvironmentVariable("JBPL_NOD2D") == "1") return;
+            try
+            {
+                th = new System.Threading.Thread(() =>
+                {
+                    var sw = Stopwatch.StartNew();
+                    try { int lvl; int hr = D3D11CreateDevice(IntPtr.Zero, 1, IntPtr.Zero, 0x20, IntPtr.Zero, 0, 7, out dev, out lvl, out ctx); Paths.Trace("graphics card started early in " + sw.ElapsedMilliseconds + " ms" + (hr < 0 ? " (failed 0x" + hr.ToString("X8") + ")" : "")); }
+                    catch (Exception ex) { Paths.Trace("graphics card early start: " + ex.GetType().Name); }
+                }) { IsBackground = true, Name = "gpu warm" };
+                th.Start();
+            }
+            catch { }
+        }
+        public static void Wait(int ms) { try { if (th != null) th.Join(ms); } catch { } }
+        static void Rel(IntPtr o) { if (o == IntPtr.Zero) return; try { var f = (ReleaseFn)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(Marshal.ReadIntPtr(o), 2 * IntPtr.Size), typeof(ReleaseFn)); f(o); } catch { } }
+        public static void Done() { Wait(0); if (th != null && th.IsAlive) return; Rel(ctx); Rel(dev); ctx = dev = IntPtr.Zero; }
+    }
+
     // ---- what the launcher calls itself
     static class Branding
     {
@@ -1811,6 +2609,8 @@ namespace JackboxPartyLauncher
         [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr hObject);
         [DllImport("user32.dll")] public static extern int GetUpdateRgn(IntPtr hWnd, IntPtr hRgn, bool erase);
         [DllImport("gdi32.dll")] public static extern IntPtr CreateRectRgn(int x1, int y1, int x2, int y2);
+        [DllImport("gdi32.dll")] public static extern bool StretchBlt(IntPtr hdc, int x, int y, int cx, int cy, IntPtr hdcSrc, int x1, int y1, int cx1, int cy1, uint rop);
+        [DllImport("gdi32.dll")] public static extern int SetStretchBltMode(IntPtr hdc, int mode);
         [DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr hdc, int x, int y, int cx, int cy, IntPtr hdcSrc, int x1, int y1, uint rop);
         [StructLayout(LayoutKind.Sequential)] public struct BIH { public int biSize, biWidth, biHeight; public short biPlanes, biBitCount; public int biCompression, biSizeImage, biXPelsPerMeter, biYPelsPerMeter, biClrUsed, biClrImportant; }
         [DllImport("gdi32.dll", EntryPoint = "CreateDIBSection")] public static extern IntPtr CreateDib(IntPtr hdc, ref BIH bmi, uint usage, out IntPtr bits, IntPtr section, uint offset);
@@ -1894,39 +2694,49 @@ namespace JackboxPartyLauncher
         public bool Available { get { return ok; } }
 
         public Music() : this(Paths.MusicFile) { }
+        bool ready; string file;
+        // the file is opened by Open(), called a moment after the launcher has opened (opening it takes Windows
+        // about 0.1 s, which froze the opening animation). It has to be the window's own thread: the music
+        // device did not open from a thread of its own.
         public Music(string file)
         {
+            this.file = file;
+            try { ok = File.Exists(file); } catch { ok = false; } // no music file: the music button is hidden
+        }
+        public void Open()
+        {
+            if (!ok || ready) return;
             try
             {
-                if (!File.Exists(file)) return; // no music file: the music button is hidden
                 Send("close " + Alias);
                 ok = Send("open \"" + file + "\" type mpegvideo alias " + Alias) == 0;
-                if (ok) SetVol(0);
+                if (ok) { lastVol = -1; SetVol(0); ready = true; }
             }
             catch { ok = false; }
         }
 
         static int Send(string cmd) { try { return mciSendString(cmd, null, 0, IntPtr.Zero); } catch { return -1; } }
+        static void Cmd(string c) { Send(c); }
 
         void SetVol(float v)
         {
             int n = (int)(Math.Max(0, Math.Min(1, v)) * MaxVol * Level * Level);
             if (n == lastVol) return;
             lastVol = n;
-            Send("setaudio " + Alias + " volume to " + n);
+            Cmd("setaudio " + Alias + " volume to " + n);
         }
 
         public void Update(float target, float dt, float fadeSeconds)
         {
-            if (!ok) return;
+            if (!ok || !ready) return; // still opening: the fade starts once it is open
             float step = dt / fadeSeconds;
             if (Vol < target) Vol = Math.Min(target, Vol + step); else if (Vol > target) Vol = Math.Max(target, Vol - step);
-            if (target > 0 && !playing) { Send("play " + Alias + " repeat"); playing = true; }
+            if (target > 0 && !playing) { Cmd("play " + Alias + " repeat"); playing = true; }
             SetVol(Vol * Vol);
-            if (Vol <= 0 && target <= 0 && playing) { Send("pause " + Alias); playing = false; }
+            if (Vol <= 0 && target <= 0 && playing) { Cmd("pause " + Alias); playing = false; }
         }
 
-        public void Close() { if (ok) { Send("stop " + Alias); Send("close " + Alias); ok = false; } }
+        public void Close() { if (ok && ready) { Send("stop " + Alias); Send("close " + Alias); } ok = false; ready = false; }
     }
 
     // =====================================================================
@@ -1957,7 +2767,7 @@ namespace JackboxPartyLauncher
             Text = "";
             float gw = guy.Width * GH / guy.Height;
             guyBmp = new Bitmap(Math.Max(1, (int)Math.Round(gw * scale)), Math.Max(1, (int)Math.Round(GH * scale)), PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(guyBmp))
+            using (var g = Gfx.Open(guyBmp))
             {
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -1968,7 +2778,7 @@ namespace JackboxPartyLauncher
                 int sw = Math.Max(4, (int)((gw + GlowPad * 2) / 4)), sh = Math.Max(4, (int)((GH + GlowPad * 2) / 4));
                 using (var small = new Bitmap(sw, sh, PixelFormat.Format32bppArgb))
                 {
-                    using (var g = Graphics.FromImage(small))
+                    using (var g = Gfx.Open(small))
                     {
                         g.InterpolationMode = InterpolationMode.HighQualityBilinear;
                         g.DrawImage(guy, new RectangleF(GlowPad / 4, GlowPad / 4, gw / 4, GH / 4));
@@ -1981,7 +2791,7 @@ namespace JackboxPartyLauncher
                     small.UnlockBits(d);
                     Launcher.BlurSmall(small);
                     glowBmp = new Bitmap(Math.Max(1, (int)((gw + GlowPad * 2) * scale)), Math.Max(1, (int)((GH + GlowPad * 2) * scale)), PixelFormat.Format32bppPArgb);
-                    using (var g = Graphics.FromImage(glowBmp))
+                    using (var g = Gfx.Open(glowBmp))
                     {
                         g.InterpolationMode = InterpolationMode.HighQualityBilinear;
                         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -2020,7 +2830,7 @@ namespace JackboxPartyLauncher
         public void Show(int x, int y, float dx, float dy, float tilt, float squash, float alpha) { Show(x, y, dx, dy, tilt, squash, alpha, 1f, false, 0f); }
         // Fast path: when only his place on screen changes (most of a hop), the window is just moved;
         // Windows keeps the picture, so nothing is redrawn and old and new pictures can never mix.
-        float pDx = float.NaN, pDy, pTilt, pSquash, pSize, pSpin, pFace; bool pMirror; byte pAlpha; bool pushedOnce;
+        float pDx = float.NaN, pDy, pTilt, pSquash, pSize, pSpin, pFace; byte pAlpha; bool pushedOnce;
         [DllImport("user32.dll", EntryPoint = "SetWindowPos")] static extern bool MoveOnly(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
         public void Show(int x, int y, float dx, float dy, float tilt, float squash, float alpha, float size, bool mirror, float spin)
         { Show(x, y, dx, dy, tilt, squash, alpha, size, mirror ? -1f : 1f, spin); }
@@ -2034,8 +2844,8 @@ namespace JackboxPartyLauncher
                 if (Left != x || Top != y) MoveOnly(Handle, IntPtr.Zero, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010); // no size, no z-order, no activate
                 return;
             }
-            pDx = dx; pDy = dy; pTilt = tilt; pSquash = squash; pSize = size; pSpin = spin; pMirror = mirror; pFace = faceX; pAlpha = op; pushedOnce = true;
-            using (var g = Graphics.FromImage(frame))
+            pDx = dx; pDy = dy; pTilt = tilt; pSquash = squash; pSize = size; pSpin = spin; pFace = faceX; pAlpha = op; pushedOnce = true;
+            using (var g = Gfx.Open(frame))
             {
                 g.Clear(Color.Transparent);
                 g.InterpolationMode = InterpolationMode.Bilinear;
@@ -2154,53 +2964,6 @@ namespace JackboxPartyLauncher
     // =====================================================================
     // The window buttons as cardboard tags hanging over the launcher's top edge
     // =====================================================================
-    sealed class TagWindow : Form
-    {
-        public const float TW = 170, TH = 96;           // launcher units
-        public const float OX = Launcher.WCONST - 160, OY = -46; // top-left, relative to the launcher's inside
-        static readonly float[] AX = { 40, 84, 128 };   // where each string hangs, inside this window
-        static readonly float[] STR = { 38, 43, 40 };   // string lengths: the tags end up across the top edge
-        const float TagSize = 1.25f;
-        readonly float scale; readonly Bitmap frame;
-        public Action<int> Pressed;
-        public int HoverIndex = -1;
-
-        public TagWindow(float scale)
-        {
-            this.scale = scale;
-            FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; AutoScaleMode = AutoScaleMode.None;
-            StartPosition = FormStartPosition.Manual; Text = "";
-            frame = new Bitmap((int)Math.Ceiling(TW * scale), (int)Math.Ceiling(TH * scale), PixelFormat.Format32bppPArgb);
-            Size = frame.Size;
-        }
-        protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x80000 | 0x80 | 0x08000000; return cp; } }
-        protected override bool ShowWithoutActivation { get { return true; } }
-
-        public void Draw(int x, int y, float[] swing, float[] hov, bool fs, float sec, float alpha)
-        {
-            using (var g = Graphics.FromImage(frame))
-            {
-                g.Clear(Color.Transparent);
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.ScaleTransform(scale, scale);
-                Launcher.DrawTags(g, AX, 0, STR, swing, hov, fs, sec, TagSize);
-            }
-            GuyWindow.PushLayered(this, frame, x, y, (byte)Math.Max(0, Math.Min(255, (int)(alpha * 255))));
-        }
-
-        int TagAt(Point p)
-        {
-            float lx = p.X / scale, ly = p.Y / scale;
-            for (int i = 0; i < 3; i++)
-                if (Math.Abs(lx - AX[i]) < 19 && ly > STR[i] - 4 && ly < STR[i] + 19 * TagSize + 6) return i;
-            return -1;
-        }
-        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); HoverIndex = TagAt(e.Location); Cursor = HoverIndex >= 0 ? Cursors.Hand : Cursors.Default; }
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); HoverIndex = -1; }
-        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); int i = TagAt(e.Location); if (e.Button == MouseButtons.Left && i >= 0 && Pressed != null) Pressed(i); }
-        protected override void Dispose(bool disposing) { if (disposing) frame.Dispose(); base.Dispose(disposing); }
-    }
 
     // =====================================================================
     // Goodbye joke: when you leave, the box guy leaps out of the monitor at you
@@ -2211,7 +2974,7 @@ namespace JackboxPartyLauncher
         readonly Stopwatch sw = new Stopwatch();
         readonly Timer timer = new Timer { Interval = 15 };
         public Action Done;
-        bool boinged, finished; Rectangle lastR;
+        bool finished; Rectangle lastR;
         const double Pop = 0.16, Hop = 0.22, Crouch = 0.42, Leap = 0.24, Hold = 0.30, Fade = 0.30; // Crouch: the stare; Fade: he gets sucked back into the screen
         const double Rise = Pop + Hop * 2 + Crouch; // everything before the lunge
 
@@ -2334,7 +3097,7 @@ namespace JackboxPartyLauncher
             {
                 int lx = r.X - scr.X, ly = r.Y - scr.Y; // where this frame sits inside the screen-sized picture
                 using (var frame = new Bitmap(r.Width, r.Height, scr.Width * 4, PixelFormat.Format32bppPArgb, IntPtr.Add(bits, (ly * scr.Width + lx) * 4)))
-                using (var g = Graphics.FromImage(frame))
+                using (var g = Gfx.Open(frame))
                 {
                     g.Clear(Color.Transparent);
                     g.InterpolationMode = InterpolationMode.Bilinear;
@@ -2405,7 +3168,7 @@ namespace JackboxPartyLauncher
             var src = Native.Splash();
             aw = (int)(420 * scale); ah = src.Height * aw / src.Width;
             art = new Bitmap(aw, ah, PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(art))
+            using (var g = Gfx.Open(art))
             {
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -2464,7 +3227,7 @@ namespace JackboxPartyLauncher
             try
             {
                 if (canvas == null) canvas = new Bitmap(cw, ch, PixelFormat.Format32bppArgb);
-                using (var g = Graphics.FromImage(canvas))
+                using (var g = Gfx.Open(canvas))
                 {
                     g.Clear(Color.Transparent);
                     g.InterpolationMode = InterpolationMode.Bilinear;
@@ -2571,7 +3334,7 @@ namespace JackboxPartyLauncher
         int Cols = 4; float GapX = 20, tgtW = 232, curW = 232;
         float TileWNow { get { return curW; } }
         float TileHNow { get { return curW * 215f / 460f; } }
-        float CapH { get { return gamesView ? 56 : 44; } } // games: name and player count under every tile
+        float CapH { get { return gamesView || filter == 2 ? 56 : 44; } } // games: name and player count under every tile; Recent: when it was played, under every pack
         float PitchFor(float w) { return w * 215f / 460f + CapH; }
         float scroll, scrollTarget;
         static readonly RectangleF CoverR = new RectangleF(26, 152 + DY, 460, 215);
@@ -2603,8 +3366,7 @@ namespace JackboxPartyLauncher
         // time since the window appeared: the opening animations count from here, not from when loading began
         double SinceShown { get { return shownAt < 0 ? 0 : clock.Elapsed.TotalMilliseconds - shownAt; } }
         RectangleF[] heartR = new RectangleF[0];
-        float[] favPop = new float[0], tiltX = new float[0], tiltY = new float[0];
-        PointF mouseL; // pointer position in launcher units
+        float[] favPop = new float[0];
         string overTool; readonly Dictionary<string, float> toolHover = new Dictionary<string, float>();
         bool overFav, overPackMenu; float favHover, packMenuHover, detailFavPop; RectangleF packMenuR;
         readonly List<RectangleF> chipHeartR = new List<RectangleF>(); int overChipHeart = -1;
@@ -2639,10 +3401,12 @@ namespace JackboxPartyLauncher
         RectangleF SearchR0 = new RectangleF(W - 26 - HBtn * 3 - 16 - 14 - SearchW, RowY, SearchW, HBtn);
         RectangleF ClearR { get { return new RectangleF(SearchR.Right - 32, SearchR.Y + 6, 24, 24); } }
         bool HasMusic { get { return music != null && music.Available; } }
+        // every kind of sound file Windows' own player can usually play (a file it cannot play is turned down when picked)
+        static readonly string[] MusicTypes = { ".mp3", ".m4a", ".aac", ".mp4", ".wma", ".wav", ".flac", ".ogg", ".opus", ".aif", ".aiff" };
         string MusicPath()
         {
             if (!string.IsNullOrEmpty(prefs.MusicFile) && File.Exists(Path.Combine(Paths.Data, prefs.MusicFile))) return Path.Combine(Paths.Data, prefs.MusicFile); // your pick
-            if (File.Exists(Paths.MusicFile)) return Paths.MusicFile; // a music.mp3 you put in the data folder
+            foreach (var ext in MusicTypes) { var f = Path.Combine(Paths.Data, "music" + ext); if (File.Exists(f)) return f; } // a music file you put in the data folder
             return BuiltInMusic();
         }
 
@@ -2652,11 +3416,15 @@ namespace JackboxPartyLauncher
         {
             try
             {
-                using (var rs = Assembly.GetExecutingAssembly().GetManifestResourceStream("music.mp3"))
+                string ext = ".m4a";
+                var asm = Assembly.GetExecutingAssembly();
+                var rs0 = asm.GetManifestResourceStream("music.m4a");
+                if (rs0 == null) { rs0 = asm.GetManifestResourceStream("music.mp3"); ext = ".mp3"; } // older builds
+                using (var rs = rs0)
                 {
                     if (rs == null) return Paths.MusicFile;
                     string dir = Path.Combine(Path.GetTempPath(), "JackboxPartyLauncher");
-                    string f = Path.Combine(dir, "music_" + rs.Length + ".mp3");
+                    string f = Path.Combine(dir, "music_" + rs.Length + ext);
                     if (File.Exists(f) && new FileInfo(f).Length == rs.Length) return f;
                     Directory.CreateDirectory(dir);
                     using (var fs = File.Create(f)) rs.CopyTo(fs);
@@ -2687,20 +3455,25 @@ namespace JackboxPartyLauncher
         {
             string name = null;
             if (!reset)
-                using (var d = new OpenFileDialog { Title = "Pick the launcher music", Filter = "Music (*.mp3;*.wav;*.wma)|*.mp3;*.wav;*.wma" })
+                using (var d = new OpenFileDialog { Title = "Pick the launcher music", Filter = "Music|" + string.Join(";", MusicTypes.Select(x => "*" + x)) + "|All files|*.*" })
                 {
                     if (d.ShowDialog(this) != DialogResult.OK) return;
                     try
                     {
+                        // first a quick check that Windows can play it at all
+                        var test = new Music(d.FileName); test.Open(); bool plays = test.Available; test.Close();
+                        if (!plays) { Msg("Windows cannot play " + Path.GetExtension(d.FileName).TrimStart('.').ToUpperInvariant() + " files here. MP3, M4A, WMA and WAV always work.", false); music = new Music(MusicPath()); music.Open(); return; }
                         // a copy goes into the data folder, so the music keeps working if the original moves
                         name = "music_custom" + Path.GetExtension(d.FileName).ToLowerInvariant();
+                        foreach (var old in MusicTypes) { var of = Path.Combine(Paths.Data, "music_custom" + old); if (old != Path.GetExtension(name)) try { if (File.Exists(of)) File.Delete(of); } catch { } }
+                        try { music.Close(); } catch { }
                         File.Copy(d.FileName, Path.Combine(Paths.Data, name), true);
                     }
-                    catch (Exception ex) { Paths.Log(ex, "music copy"); Msg("Could not copy that file.", false); return; }
+                    catch (Exception ex) { Paths.Log(ex, "music copy"); Msg("Could not copy that file.", false); music = new Music(MusicPath()); music.Open(); return; }
                 }
             try { music.Close(); } catch { }
             prefs.MusicFile = name; prefs.Save();
-            music = new Music(MusicPath());
+            music = new Music(MusicPath()); music.Open();
             LayoutHeaderButtons(); DropLayers(); toolCacheKey = null;
             Msg(reset ? (HasMusic ? "Back to the original music." : "Music removed.") : HasMusic ? "New music set: " + Path.GetFileName(name) : "That file could not be played.", HasMusic || reset);
         }
@@ -2748,7 +3521,7 @@ namespace JackboxPartyLauncher
         double lastMs;
         RectangleF steamR;
 
-        TF fIcon, fOverline, fTitle, fSub, fCaption, fCaption2, fDetailTitle, fDesc, fLabel, fChip, fChipDesc, fPlay, fPlaySmall, fSmall, fBadge, fNum, fSearch, fTool;
+        TF fIcon, fOverline, fTitle, fCaption, fCaption2, fDetailTitle, fDesc, fLabel, fChip, fChipDesc, fPlay, fPlaySmall, fSmall, fBadge, fNum, fSearch, fTool;
 
         public Launcher()
         {
@@ -2773,35 +3546,21 @@ namespace JackboxPartyLauncher
             if (SnapOn) Size = new Size((int)(W * scale), (int)(H * scale)); // with the snap styles Windows Forms adds an invisible frame to ClientSize; the whole window is the picture
             MinimumSize = new Size((int)(W * scale * 0.55f), (int)(640 * scale * 0.55f)); // small, but still usable
 
+            var ctorSw = Stopwatch.StartNew();
             LoadSupria();
-            FontFamily black = Fam("Supria Black"), heavy = Fam("Supria Heavy"), bold = Fam("Supria Bold"), med = Fam("Supria Medium");
-            const string fb = "Segoe UI";
-            fTitle = new TF(black, fb, 32, FontStyle.Bold);
-            fSub = new TF(heavy, fb, 15, FontStyle.Bold);
-            fCaption = new TF(heavy, fb, 15, FontStyle.Bold);
-            fCaption2 = new TF(med, fb, 12, FontStyle.Regular);
-            fDetailTitle = new TF(black, fb, 30, FontStyle.Bold);
-            fDesc = new TF(med, fb, 16, FontStyle.Regular);
-            fLabel = new TF(heavy, fb, 13, FontStyle.Bold);
-            fNum = new TF(black, fb, 14, FontStyle.Bold);
-            fChip = new TF(bold, fb, 16, FontStyle.Bold);
-            fChipDesc = new TF(med, fb, 13, FontStyle.Regular);
-            fPlay = new TF(black, fb, 28, FontStyle.Bold);
-            fPlaySmall = new TF(black, fb, 21, FontStyle.Bold);
-            fTool = new TF(heavy, fb, 12.5f, FontStyle.Bold);
-            fSmall = new TF(med, fb, 14, FontStyle.Regular);
-            fBadge = new TF(heavy, fb, 11.5f, FontStyle.Bold);
-            fIcon = new TF(heavy, fb, 10.5f, FontStyle.Bold);
-            fOverline = new TF(heavy, fb, 11.5f, FontStyle.Bold);
-            fSearch = new TF(bold, fb, 15, FontStyle.Bold);
+            Paths.Trace("  fonts read: " + ctorSw.ElapsedMilliseconds + " ms");
+            famBlack = Fam("Supria Black"); famHeavy = Fam("Supria Heavy"); famBold = Fam("Supria Bold"); famMed = Fam("Supria Medium");
+            MakeFonts(0);
+            Paths.Trace("  fonts made: " + ctorSw.ElapsedMilliseconds + " ms");
 
             // the box guy is the splash picture made smaller (one picture in the exe instead of two)
             using (var big = Native.Splash())
             {
                 var gb = new Bitmap(628, 502, PixelFormat.Format32bppPArgb);
-                using (var gg = Graphics.FromImage(gb)) { gg.InterpolationMode = InterpolationMode.HighQualityBicubic; gg.PixelOffsetMode = PixelOffsetMode.HighQuality; gg.DrawImage(big, new Rectangle(0, 0, 628, 502)); }
+                using (var gg = Gfx.Open(gb)) { gg.InterpolationMode = InterpolationMode.HighQualityBicubic; gg.PixelOffsetMode = PixelOffsetMode.HighQuality; gg.DrawImage(big, new Rectangle(0, 0, 628, 502)); }
                 guy = gb;
             }
+            Paths.Trace("  fonts and box guy: " + ctorSw.ElapsedMilliseconds + " ms");
             custom = Catalog.Load(baseDir);
             // a pack you added yourself that is now built in (like Party Pack 12): fold it into the built-in one
             try
@@ -2820,7 +3579,8 @@ namespace JackboxPartyLauncher
             }
             catch (Exception ex) { Paths.Log(ex, "merge built-in packs"); }
 
-            prefs = Prefs.Load();
+            prefs = Prefs.Load(); PutIntrosBack();
+            if (!prefs.CardDefault11) { prefs.CardDefault11 = true; prefs.NoCard = false; prefs.Save(); } // a logo video left aside by a crash goes back
             // packs added before the shared starter was understood: give them their launch setting
             try
             {
@@ -2858,17 +3618,22 @@ namespace JackboxPartyLauncher
             catch (Exception ex) { Paths.Log(ex, "scanner cleanup"); }
             Sfx.On = !prefs.SoundsOff;
             musicOn = !prefs.MusicOff; // music and sound effects stay the way you left them
+            Paths.Trace("  catalog and settings: " + ctorSw.ElapsedMilliseconds + " ms");
             MpCatalog.Load(); // before the packs are built, so unknown games get Jackbox's own info
+            Paths.Trace("  Megapicker list: " + ctorSw.ElapsedMilliseconds + " ms");
             gamesView = prefs.LaunchView == 0 ? prefs.GamesView : prefs.LaunchView == 2;
             players = prefs.StartPlayers == 0 ? prefs.Players : prefs.StartPlayers < 0 ? 0 : prefs.StartPlayers;
             filter = prefs.LaunchFilter == 0 ? prefs.Filter : prefs.LaunchFilter - 1;
             Sfx.Volume = 1 - prefs.SfxCut / 100f; Music.Level = 1 - prefs.MusicCut / 100f;
             music = new Music(MusicPath());
+            Paths.Trace("  music opened: " + ctorSw.ElapsedMilliseconds + " ms");
             LayoutHeaderButtons();
             sortMode = prefs.Sort; sortAnim = sortMode; catSel.AddRange(prefs.Categories); catAll = prefs.CatAll;
             GameInfo.LoadTags();
             viewAnim = gamesView ? 1 : 0; filterAnim = filter;
+            Paths.Trace("  music and tags: " + ctorSw.ElapsedMilliseconds + " ms");
             RebuildPacks(false);
+            Paths.Trace("  packs and covers: " + ctorSw.ElapsedMilliseconds + " ms");
             BuildSettingsControls();
 
             timer.Tick += Tick;
@@ -2899,7 +3664,7 @@ namespace JackboxPartyLauncher
                     frameMsAvg = frameMsAvg <= 0 ? fm : frameMsAvg * 0.9 + fm * 0.1;
                     // the slow frames decide the pace, not the average: frames that are usually quick but now and then
                     // a little too slow missed a refresh here and there, which looks like jitter
-                    if (fm < 120) frameMsPeak = Math.Max(fm, frameMsPeak * 0.985);
+                    if (fm < 120 && SinceShown > 900) frameMsPeak = Math.Max(fm, frameMsPeak * 0.96); // one-off slow frames while it opens do not set the pace for the next seconds
                     WatchWholeFrame(fm);
                 }
                 catch (Exception ex) { Paths.Log(ex, "frame"); }
@@ -2916,7 +3681,7 @@ namespace JackboxPartyLauncher
                 int tooFast = 0;
                 // Even frame gaps: when a frame takes longer than one refresh, draw on every 2nd (or 3rd) refresh
                 // on purpose. Skipping refreshes only when late gives gaps of 1, 2, 1, 1, 2... which looks like stutter.
-                double period = 0; int every = 1, want = 1, wantFor = 0; long n = 0;
+                double period = 0; int every = 1, want = 1, wantFor = 0; long n = 0, lastSwitch = -100000;
                 var sw = Stopwatch.StartNew();
                 while (!pacerStop)
                 {
@@ -2931,12 +3696,15 @@ namespace JackboxPartyLauncher
                     if (took >= 1.0) { tooFast = 0; if (took < 60) period = period <= 0 ? took : period * 0.95 + took * 0.05; }
                     if (period > 0 && frameMsAvg > 0)
                     {
-                        double need = Math.Max(frameMsAvg * 1.15, frameMsPeak) + 0.7; // what a frame needs, slow ones included
+                        double need = Math.Max(frameMsAvg * 1.08, frameMsPeak) + 0.4; // what a frame needs, slow ones included
                         int w = Math.Max(1, Math.Min(3, (int)Math.Ceiling(need / period)));
                         // a lower step needs the frames to fit easily (no flip-flopping between two rates)
                         if (w < every && need * 1.15 > period * w) w = every;
                         if (w == want) wantFor++; else { want = w; wantFor = 0; }
-                        if (want != every && wantFor > (want > every ? 8 : 90)) { every = want; Paths.Trace("frame pacing: every " + every + " refresh(es), frame " + frameMsAvg.ToString("0.0") + " ms, refresh " + period.ToString("0.0") + " ms"); }
+                        // a steady rate matters more than the top one: switching between 45 and 30 frames a second every
+                        // couple of seconds looked like stutter, so a change needs to hold for a while, and after one
+                        // the rate stays put for at least 4 seconds
+                        if (want != every && n - lastSwitch > 180 && wantFor > (want > every ? 30 : 120)) { every = want; lastSwitch = n; Paths.Trace("frame pacing: every " + every + " refresh(es), frame " + frameMsAvg.ToString("0.0") + " ms, refresh " + period.ToString("0.0") + " ms"); }
                     }
                     if (++n % every != 0) continue;
                     if (framePending) continue; // still drawing the last frame: skip this refresh, input gets its turn
@@ -2951,12 +3719,26 @@ namespace JackboxPartyLauncher
         }
 
         void StopLoop() { pacerStop = true; }
-        volatile bool isActive = true, isMinimized, busyNow;
-        protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); isActive = false; }
+        volatile bool isMinimized;
         // ---- any screen shape: the 1040-wide layout is scaled to fit; extra width widens the grid (ultrawide),
         // extra height makes the canvas taller (portrait), so the grid gets the room instead of empty space
         bool sizingSelf; System.Windows.Forms.Timer resizeTimer;
+        float rf = 1f;                  // window pixels per drawn pixel (above 1 only in full screen with the graphics card)
+        const float RenderCap = 1.6f;   // full screen is drawn at most 1.6 times the base size, then stretched by the card
         void FitView(int cw, int ch) { FitView(cw, ch, false); }
+        // while an edge is dragged with the graphics card on: everything keeps the size its pictures were made at,
+        // the card stretches the frame to the window (rf), and the layout fills the new shape at every step
+        void FitViewKeep(int cw, int ch, float keep)
+        {
+            if (cw < 50 || ch < 50) return;
+            rf = Math.Max(0.2f, Math.Min(cw / (float)W, ch / 640f) / keep);
+            scale = keep;
+            float cwR = cw / rf, chR = ch / rf;
+            H = Math.Max(640, (int)Math.Floor(chR / scale));
+            offX = (float)Math.Floor((cwR - W * scale) / 2); offY = 0;
+            EX = offX / scale;
+            Draw.Scale = scale;
+        }
         void FitView(int cw, int ch, bool live)
         {
             if (cw < 50 || ch < 50) return;
@@ -2964,21 +3746,29 @@ namespace JackboxPartyLauncher
             // while dragging, the size moves in small steps, so most steps reuse the text and pictures already made
             // (remaking all of them at every step is what let the new edge show black)
             if (live) scale = Math.Max(0.3f, (float)Math.Floor(scale / 0.04f) * 0.04f);
-            H = Math.Max(640, (int)Math.Floor(ch / scale));
-            offX = (float)Math.Floor((cw - W * scale) / 2); offY = 0;
+            // full screen is drawn at full size (sharp). With JBPL_FASTFULL=1 it is drawn smaller and the card stretches it (smoother, softer)
+            // (most of the time goes into drawing pixels, and this draws about half as many)
+            rf = 1f;
+            float cwR = cw / rf, chR = ch / rf;
+            H = Math.Max(640, (int)Math.Floor(chR / scale));
+            offX = (float)Math.Floor((cwR - W * scale) / 2); offY = 0;
             EX = offX / scale; // all of the extra width is used
             Draw.Scale = scale;
         }
+        Size fittedSize; // the window size everything was last made for
         void ApplyResize()
         {
             if (fullscreen || WindowState == FormWindowState.Minimized || ClientSize.Width < 50) return;
+            if (ClientSize == fittedSize) return; // nothing really changed (Windows sends sizes while the window opens): no remaking, no hitch
+            fittedSize = ClientSize;
+            Paths.Trace("window resized to " + ClientSize.Width + "x" + ClientSize.Height);
             FitView(ClientSize.Width, ClientSize.Height);
             iconRects = null; toolCacheKey = null;
             RescaleCaches(); RelayoutWidth(); if (!Detail) WarmTiles(150); FullFor(500); Invalidate();
         }
         // while an edge is being dragged: everything follows the window at once; the tile pictures are stretched
         // until the edge stops, then remade sharp at the new size
-        bool inSizeMove, sizeMoveLoop; Bitmap sizeSnap; Rectangle moveFrom;
+        bool inSizeMove, sizeMoveLoop; Bitmap sizeSnap; float dragScale = 1f;
         // dragged by the header and let go at a screen edge: the top makes it full screen, the left or right side
         // gives it that half of the screen (like Windows snapping, done by the launcher itself)
         void EdgeSnap()
@@ -3005,7 +3795,7 @@ namespace JackboxPartyLauncher
                 if (sizeSnap != null) { sizeSnap.Dispose(); sizeSnap = null; }
                 int w = Math.Max(1, ClientSize.Width), h = Math.Max(1, ClientSize.Height);
                 var bm = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-                using (var g = Graphics.FromImage(bm))
+                using (var g = Gfx.Open(bm))
                 {
                     g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAlias;
                     g.InterpolationMode = InterpolationMode.Bilinear; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -3051,7 +3841,7 @@ namespace JackboxPartyLauncher
                 catch { paintRgn = null; }
             }
             // WM_ENTERSIZEMOVE also comes when the window is only being moved: nothing changes until its size does
-            if (m.Msg == 0x231 && !fullscreen) { sizeMoveLoop = true; moveFrom = Bounds; }
+            if (m.Msg == 0x231 && !fullscreen) sizeMoveLoop = true;
             if (m.Msg == 0x232) sizeMoveLoop = false; // (edge snapping runs right after the header drag, see EdgeSnap)
             if (m.Msg == 0x232 && inSizeMove) // WM_EXITSIZEMOVE: the edge is let go, everything is made sharp at the final size
             {
@@ -3059,7 +3849,7 @@ namespace JackboxPartyLauncher
                 if (resizeTimer != null) resizeTimer.Stop();
                 ApplyResize();
             }
-            if (m.Msg == 0x14 && inSizeMove && !fullscreen && IsHandleCreated) // only mid-drag: at other times it flashed a bare purple screen before each frame
+            if (m.Msg == 0x14 && inSizeMove && card == null && !fullscreen && IsHandleCreated) // only mid-drag: at other times it flashed a bare purple screen before each frame
             {
                 try { using (var g = Graphics.FromHdc(m.WParam)) g.Clear(C.Bg); m.Result = (IntPtr)1; return; } catch { }
             }
@@ -3082,7 +3872,18 @@ namespace JackboxPartyLauncher
                 BeginInvoke((Action)(() => { if (IsDisposed || fullscreen) return; sizingSelf = true; WindowState = FormWindowState.Normal; sizingSelf = false; SetFullscreen(true); }));
                 return;
             }
-            if (sizeMoveLoop && !inSizeMove && !fullscreen && IsHandleCreated && !sizingSelf) { inSizeMove = true; MakeSizeSnap(); } // an edge really is being dragged
+            if (sizeMoveLoop && !inSizeMove && !fullscreen && IsHandleCreated && !sizingSelf) { inSizeMove = true; dragScale = scale; if (card == null) MakeSizeSnap(); } // an edge really is being dragged
+            if (inSizeMove && !fullscreen && IsHandleCreated && card != null)
+            {
+                // with the graphics card: the real launcher at every step of the drag, laid out for the new shape
+                // and stretched by the card (no still picture). It is made sharp at the new size when the edge is let go.
+                float oldEx = EX;
+                FitViewKeep(ClientSize.Width, ClientSize.Height, dragScale);
+                RelayoutWidth();
+                if (Math.Abs(EX - oldEx) > 0.5f) { if (headerBg != null) { headerBg.Dispose(); headerBg = null; } if (headerStripes != null) { headerStripes.Dispose(); headerStripes = null; } iconRects = null; toolCacheKey = null; if (toolCache != null) { toolCache.Dispose(); toolCache = null; } }
+                forceFull = true; FullFor(300); Invalidate(); Update();
+                return;
+            }
             if (inSizeMove && !fullscreen && IsHandleCreated)
             {
                 // Windows waits for each step of the drag to be drawn; anything slow leaves black there. So every step
@@ -3141,10 +3942,57 @@ namespace JackboxPartyLauncher
         {
             base.OnHandleCreated(e);
             MainHwnd = Handle;
+            // if the last start stopped while drawing on the card, this start draws the old way (Ctrl+Shift+G tries again)
+            string cardMark = Path.Combine(Paths.Data, "drawing-on-card.check");
+            try { if (File.Exists(cardMark)) { File.Delete(cardMark); prefs.NoCard = true; prefs.Save(); Paths.Trace("the last start stopped while drawing on the graphics card: drawing the old way"); } } catch { }
+            if (prefs.NoCard) Paths.Trace("hardware acceleration is off (Settings): the processor draws");
+            if (dibOn && !prefs.NoCard && Environment.GetEnvironmentVariable("JBPL_NOD2D") != "1" && Environment.GetEnvironmentVariable("JBPL_CPUDRAW") != "1")
+            {
+                try { File.WriteAllText(cardMark, "drawing on the graphics card started " + DateTime.Now); } catch { }
+                var markTimer = new Timer { Interval = 6000 };
+                markTimer.Tick += delegate { markTimer.Stop(); markTimer.Dispose(); try { File.Delete(cardMark); } catch { } }; // it worked for a few seconds: fine
+                markTimer.Start();
+                // everything is drawn by the graphics card (Direct2D); the processor only decides what goes where
+                card = new D2DCore(Handle);
+                if (card.Ok)
+                {
+                    var swp = Stopwatch.StartNew();
+                    GpuWarm.Wait(1500); // the driver is already starting on its own thread
+                    card.Prepare(ClientSize.Width, ClientSize.Height);
+                    GpuWarm.Done();
+                    Paths.Trace("drawing with Direct2D on the " + card.Kind + " (ready before showing, " + swp.ElapsedMilliseconds + " ms)");
+                }
+                if (!card.Ok) { Paths.Trace("no graphics card for drawing (" + card.Why + "): hardware acceleration off"); card.Dispose(); card = null; noGpu = true; }
+            }
             try { int round = 2; Native.DwmSetWindowAttribute(Handle, 33, ref round, 4); } catch { } // Windows 11 rounded corners
         }
 
         // the tile pictures on screen are made right away (up to a time limit), so the next frames are quick ones
+        FontFamily famBlack, famHeavy, famBold, famMed;
+        // the fonts, with reading text (captions, descriptions, notes) made bigger for the Text size setting
+        void MakeFonts(int size)
+        {
+            FontFamily black = famBlack, heavy = famHeavy, bold = famBold, med = famMed;
+            const string fb = "Segoe UI";
+            float k = size == 2 ? 1.25f : size == 1 ? 1.12f : 1f;
+            fTitle = new TF(black, fb, 32, FontStyle.Bold);
+            fCaption = new TF(heavy, fb, 15 * k, FontStyle.Bold);
+            fCaption2 = new TF(med, fb, 12 * k, FontStyle.Regular);
+            fDetailTitle = new TF(black, fb, 30, FontStyle.Bold);
+            fDesc = new TF(med, fb, 16 * k, FontStyle.Regular);
+            fLabel = new TF(heavy, fb, 13, FontStyle.Bold);
+            fNum = new TF(black, fb, 14, FontStyle.Bold);
+            fChip = new TF(bold, fb, 16, FontStyle.Bold);
+            fChipDesc = new TF(med, fb, 13 * k, FontStyle.Regular);
+            fPlay = new TF(black, fb, 28, FontStyle.Bold);
+            fPlaySmall = new TF(black, fb, 21, FontStyle.Bold);
+            fTool = new TF(heavy, fb, 12.5f, FontStyle.Bold);
+            fSmall = new TF(med, fb, 14 * k, FontStyle.Regular);
+            fBadge = new TF(heavy, fb, 11.5f, FontStyle.Bold);
+            fIcon = new TF(heavy, fb, 10.5f, FontStyle.Bold);
+            fOverline = new TF(heavy, fb, 11.5f, FontStyle.Bold);
+            fSearch = new TF(bold, fb, 15, FontStyle.Bold);
+        }
         void WarmTiles(int maxMs)
         {
             try
@@ -3179,6 +4027,7 @@ namespace JackboxPartyLauncher
             // the first screen's tile pictures are made now, while the window is still see-through, so the opening
             // animation runs smoothly from its first frame instead of stalling while tiles are made one by one
             WarmTiles(700);
+            fittedSize = ClientSize;
             // draw the whole launcher twice while still invisible: the header, toolbar and background pictures are
             // made now, so the first frames you see are quick ones (no frozen background while they are built)
             try
@@ -3230,6 +4079,7 @@ namespace JackboxPartyLauncher
             safety.Start();
             StartArtImport(null, false);
             CheckNewPacks();
+            { var mt = new Timer { Interval = 1700 }; mt.Tick += delegate { mt.Stop(); mt.Dispose(); try { music.Open(); if (!HasMusic) { LayoutHeaderButtons(); DropLayers(); toolCacheKey = null; FullFor(300); Invalidate(); Paths.Trace("music could not be opened"); } } catch { } }; mt.Start(); } // after the opening animation
             CreateGuyWindow();
             StartPacing();
             Activate();
@@ -3587,7 +4437,7 @@ namespace JackboxPartyLauncher
         }
         protected override void OnActivated(EventArgs e)
         {
-            base.OnActivated(e); isActive = true;
+            base.OnActivated(e);
             if (autoAddStarted && !hiddenForGame && clock.Elapsed.TotalMilliseconds - lastScanAt > 60000) StartAutoAdd();
         }
 
@@ -3816,7 +4666,7 @@ namespace JackboxPartyLauncher
             try { ApplyGameEdits(); } catch (Exception ex) { Paths.Log(ex, "game edits"); }
             foreach (var p in packs)
             {
-                p.Cover = LoadCover(p); p.Brush = new TextureBrush(p.Cover, WrapMode.Clamp); coverSmall.Remove(p);
+                p.Cover = LoadCover(p); p.Brush = Gfx.Tex(p.Cover, WrapMode.Clamp); coverSmall.Remove(p);
                 p.Installed = File.Exists(ExePath(p));
             }
             sel = 0;
@@ -3833,7 +4683,7 @@ namespace JackboxPartyLauncher
             {
                 curW = tgtW;
                 for (int i = 0; i < items.Length; i++) { tileVis[i] = match[i] ? 1 : 0; if (match[i]) { var r = SlotRect(SlotOf(i)); px[i] = r.X; py[i] = r.Y; } }
-                TakeSnapshot();
+                DropSnapshot(); // made again when the processor next draws Settings
             }
         }
 
@@ -3855,6 +4705,7 @@ namespace JackboxPartyLauncher
                 for (int gi = 0; gi < p.Games.Length; gi++)
                 {
                     var gm = p.Games[gi];
+                    if (prefs.HiddenGames != null && prefs.HiddenGames.Contains(FavKey(p, gm))) continue; // hidden (still on its pack's page)
                     list.Add(new Item { P = p, G = gm, PI = pi, GI = gi, Key = "g:" + FavKey(p, gm), FavKey = FavKey(p, gm) });
                 }
             }
@@ -3864,7 +4715,7 @@ namespace JackboxPartyLauncher
             int n = items.Length;
             tileHover = new float[n]; hoverVel = new float[n]; tileVis = new float[n]; px = new float[n]; py = new float[n];
             match = new bool[n]; matchGame = new string[n]; nameMatch = new bool[n];
-            heartR = new RectangleF[n]; favPop = new float[n]; tiltX = new float[n]; tiltY = new float[n];
+            heartR = new RectangleF[n]; favPop = new float[n];
             PickCols();
             if (!animate) curW = tgtW;
             for (int i = 0; i < n; i++)
@@ -3977,7 +4828,7 @@ namespace JackboxPartyLauncher
         Image GeneratedCover(string name)
         {
             var bmp = new Bitmap(460, 215);
-            using (var g = Graphics.FromImage(bmp))
+            using (var g = Gfx.Open(bmp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAlias;
                 var r = new Rectangle(0, 0, 460, 215);
@@ -4211,6 +5062,9 @@ namespace JackboxPartyLauncher
             if (secs >= 180 && !string.IsNullOrEmpty(playingName) && !prefs.NoVotes) AskVote(playingKeys[0], playingName, secs / 60); // only after a real session
             if (prefs.PlaySeconds == null) prefs.PlaySeconds = new Dictionary<string, int>();
             foreach (var k in playingKeys) { int had; prefs.PlaySeconds.TryGetValue(k, out had); prefs.PlaySeconds[k] = had + secs; }
+            if (prefs.Sessions == null) prefs.Sessions = new List<PlaySession>();
+            prefs.Sessions.Add(new PlaySession { K = playingKeys[0], T = playStart.Ticks, S = secs });
+            if (prefs.Sessions.Count > 3000) prefs.Sessions.RemoveRange(0, prefs.Sessions.Count - 3000);
             playingKeys = null;
             prefs.Save();
         }
@@ -4268,7 +5122,7 @@ namespace JackboxPartyLauncher
                     else
                     {
                         nameMatch[i] = p.NormName.Contains(q);
-                        foreach (var g in p.Games) if (g.Find.Contains(q)) { matchGame[i] = g.Name; break; }
+                        foreach (var g in p.Games) if (g.Find.Contains(q) && !RowHidden(p, g)) { matchGame[i] = g.Name; break; } // hidden games are not found
                         ok = nameMatch[i] || matchGame[i] != null;
                     }
                     if (ok && players > 0 && p.Games.Length > 0) ok = FitCount(p) > 0;
@@ -4436,7 +5290,6 @@ namespace JackboxPartyLauncher
                 if (appear >= 1f) EndSeeThrough();
             }
 
-            busyNow = t != tTarget || launching || closing || settingsAnim > 0f && settingsAnim < 1f;
             moving = false;
             Snap = prefs.LessMotion ? 1000f : 2.2f; TagsStill = lite; // Less motion: everything lands at once; normal: snappy
             UpdateConfetti(dt);
@@ -4480,14 +5333,6 @@ namespace JackboxPartyLauncher
             {
                 float target = (t < 0.01f && match[i] && (i == hoverTile || i == focusTile)) ? 1f : 0f;
                 if (favPop[i] > 0) favPop[i] = Math.Max(0, favPop[i] - dt / 0.45f);
-                {
-                    // turn toward the pointer while hovered; a picked tile does a little wobble
-                    float ttx = 0, tty = 0;
-
-                    float kt = Rate(dt, 12f);
-                    tiltX[i] += (ttx - tiltX[i]) * kt; tiltY[i] += (tty - tiltY[i]) * kt;
-                    tiltX[i] = ttx; tiltY[i] = tty;
-                }
                 bool m0 = moving; moving = false;
                 if (lite)
                 {
@@ -4531,7 +5376,6 @@ namespace JackboxPartyLauncher
             }
             PollPad(now);
             UpdateGuyWindow(now, dt);
-            UpdateTagWindow();
             if (UpdateParticles(Math.Min(dt, 0.05f))) moving = true;
             if (Bouncy(ref sortAnim, ref sortVel, sortMode, dt)) dirtyToolbar = true;
             if (guyJump >= 0) { guyJump += dt / 0.7f; if (guyJump >= 1) guyJump = -1; } // header: redrawn every frame anyway
@@ -4650,8 +5494,8 @@ namespace JackboxPartyLauncher
                 if (Detail && descRow >= 0 && !descDirty.IsEmpty) { var dd = descDirty; dd.Inflate(4, 4); Dirty(dd); } // a description sliding along
                 if (Detail && detailFocus != null) { Dirty(new RectangleF(0, HeaderH, 512, H - HeaderH)); Dirty(Draw.Grow(FavR, 1.6f)); } // the focus ring pulses
             }
-            if (!lite) foreach (var cr in confettiDirty) Invalidate(cr); // just the little spots the confetti moved through
-            foreach (var dr in dirtyRects) Invalidate(dr);
+            if (!lite) foreach (var cr in confettiDirty) Invalidate(ToWin(cr)); // just the little spots the confetti moved through
+            foreach (var dr in dirtyRects) Invalidate(ToWin(dr));
             ClearDirty();
         }
 
@@ -4699,7 +5543,6 @@ namespace JackboxPartyLauncher
                 guyWin = new GuyWindow(guy, baseScale);
                 guyWin.Pressed = GuyPressed;
                 guyWin.Show(this); // owned: stays above the launcher, minimizes with it
-                CreateTagWindow();
                 guyNextHop = clock.Elapsed.TotalMilliseconds + 6000;
                 DropLayers(); // the header is redrawn for the guy being outside (title spacing)
                 Paths.Trace("box guy window shown");
@@ -4716,17 +5559,17 @@ namespace JackboxPartyLauncher
             try { Activate(); } catch { }
         }
 
-        float lastGuyX = float.NaN, lastGuyY, lastGuyT, lastGuyS, lastGuyA = -1, lastGuyZ, lastGuySpin; bool lastGuyM; Point lastGuyPos;
+        float lastGuyX = float.NaN, lastGuyY, lastGuyT, lastGuyS, lastGuyA = -1, lastGuyZ, lastGuySpin; Point lastGuyPos;
 
         // ---- the box guy in Settings: he leaps onto the top edge of the panel and hangs out there.
         // He looks at the mouse, wanders along the edge, dances, cheers when something is saved,
         // slumps when something goes wrong, and does tricks when you poke him.
         float guyPerch;                 // 0 = at home by the title, 1 = sitting on the Settings panel
-        float perchX = 545;             // where along the panel top he sits (launcher units)
+        float perchX = 410;             // where along the panel top he sits (launcher units): between the page title and the tabs
         float hopFrom, hopTo; double hopStart = -1; const double HopMs = 640;
         string trick; double trickStart; double nextIdle;
-        bool faceLeft; float spinNow; double lastTurn; int showOff;
-        static readonly RectangleF PerchRange = new RectangleF(470, 0, 150, 0); // between the title and the page tabs // x range on the panel top where he covers no buttons
+        bool faceLeft; double lastTurn; int showOff;
+        static readonly RectangleF PerchRange = new RectangleF(362, 0, 96, 0); // between the title and the page tabs // x range on the panel top where he covers no buttons
 
         PointF GuyHomeFeet(out float size)
         {
@@ -4906,10 +5749,18 @@ namespace JackboxPartyLauncher
 
                 // where his window goes: his feet land on 'feet' (launcher units), lifted by 'lift'
                 var origin = PointToScreen(Point.Empty);
-                float sx = origin.X + offX + feet.X * scale, sy = origin.Y + offY + (feet.Y - lift) * scale;
+                // in a window he grows and shrinks with it (k: how big the launcher is drawn now, against its usual size)
+                float k = fullscreen ? 1f : Math.Max(0.4f, Math.Min(1.6f, scale * rf / baseScale));
+                float sx = origin.X + rf * (offX + feet.X * scale), sy = origin.Y + rf * (offY + (feet.Y - lift) * scale);
+                if (!perching && !fullscreen)
+                {
+                    // at home: his feet stay at the same spot of the window's top-left corner, at the window's size
+                    sx = origin.X + (GuyWindow.OX + GuyWindow.GuyX + guyWin.GuyW / 2) * baseScale * k;
+                    sy = origin.Y + (GuyWindow.OY + GuyWindow.Ground) * baseScale * k + dy * baseScale * (k - 1);
+                }
+                if (!fullscreen) size = Math.Min(1.9f, size * k); // (his own window has room for about this much)
                 int x = (int)Math.Round(sx - (GuyWindow.GuyX + guyWin.GuyW / 2) * baseScale);
                 int y = (int)Math.Round(sy - GuyWindow.Ground * baseScale);
-                if (!perching) { x = origin.X + (int)Math.Round(GuyWindow.OX * baseScale); y = origin.Y + (int)Math.Round(GuyWindow.OY * baseScale); }
                 var pos = new Point(x, y);
                 // turning is never instant: he squeezes through a quick turn (about a tenth of a second),
                 // and a turn that would last only a frame or two never shows at all (no flicker)
@@ -4929,9 +5780,10 @@ namespace JackboxPartyLauncher
 
         // ---- partial redraws
         readonly List<Rectangle> dirtyRects = new List<Rectangle>();
-        bool dirtyToolbar, dirtyScrollbar, dirtyToast, forceFull, headerChanged; int headerTick, gridTick;
+        bool dirtyToolbar, dirtyScrollbar, dirtyToast, forceFull, headerChanged;
         double fullUntil; float lastPaintScroll = -1;
         void FullFor(double ms = 450) { fullUntil = Math.Max(fullUntil, clock.Elapsed.TotalMilliseconds + ms); }
+        Rectangle ToWin(Rectangle r) { if (rf == 1f) return r; return Rectangle.FromLTRB((int)Math.Floor(r.Left * rf) - 1, (int)Math.Floor(r.Top * rf) - 1, (int)Math.Ceiling(r.Right * rf) + 1, (int)Math.Ceiling(r.Bottom * rf) + 1); }
         void ClearDirty() { dirtyRects.Clear(); dirtyToolbar = dirtyScrollbar = dirtyToast = headerChanged = tileLookChanged = false; }
         void Dirty(RectangleF r)
         {
@@ -4956,6 +5808,24 @@ namespace JackboxPartyLauncher
 
         bool moving, settingsDirty;
         readonly List<RectangleF> chipRects = new List<RectangleF>();
+        // hidden games are left off their pack's page too, until "SHOW n HIDDEN" (at the top right of the list) is used
+        bool showHiddenRows, overHidToggle; RectangleF hidToggleR;
+        bool RowHidden(Pack p, Game g) { return prefs.HiddenGames != null && prefs.HiddenGames.Contains(FavKey(p, g)); }
+        bool RowShown(Pack p, int i) { return showHiddenRows || !RowHidden(p, p.Games[i]); }
+        int HiddenCount(Pack p) { int n = 0; foreach (var g in p.Games) if (RowHidden(p, g)) n++; return n; }
+        // the next row on the page in that direction, skipping hidden ones (-1 above the first, the game count below the last)
+        int NextRow(int from, int dir)
+        {
+            var p = packs[sel]; int i = from + dir;
+            while (i >= 0 && i < p.Games.Length && !RowShown(p, i)) i += dir;
+            return Math.Max(-1, Math.Min(p.Games.Length, i));
+        }
+        void ToggleHiddenRows()
+        {
+            showHiddenRows = !showHiddenRows; Sfx.Play("click");
+            if (!showHiddenRows && selGame >= 0 && selGame < packs[sel].Games.Length && !RowShown(packs[sel], selGame)) selGame = -1;
+            FullFor(400); Invalidate();
+        }
         readonly float[] chipHover = new float[12];
         int overChip = -1;
         double lastIdlePaint;
@@ -4994,9 +5864,10 @@ namespace JackboxPartyLauncher
         // is what Windows Forms' own double buffering gave it; at 1440p full screen that was about half of each frame.
         bool dibOn = !IsMono && Environment.GetEnvironmentVariable("JBPL_OLDPAINT") != "1";
         IntPtr dibDc, dibBmp, dibOld; Bitmap dibPic; int dibW, dibH; Region paintRgn;
+        D2DCore card; bool lastCard; // drawing on the graphics card
         bool EnsureDib()
         {
-            int w = Math.Max(1, ClientSize.Width), h = Math.Max(1, ClientSize.Height);
+            int w = Math.Max(1, (int)Math.Ceiling(ClientSize.Width / rf)), h = Math.Max(1, (int)Math.Ceiling(ClientSize.Height / rf));
             if (dibPic != null && dibW == w && dibH == h) return true;
             FreeBackDib();
             IntPtr sdc = Native.GetDC(IntPtr.Zero);
@@ -5030,19 +5901,27 @@ namespace JackboxPartyLauncher
         protected override void OnPaint(PaintEventArgs e)
         {
             long p0 = profOn ? Stopwatch.GetTimestamp() : 0;
+            if (card != null && card.Ok && Opacity >= 0.999 && !controlsShown && clock.Elapsed.TotalMilliseconds > gdiUntil)
+            {
+                if (PaintOnCard(e.ClipRectangle)) { if (profOn) { profPaint += (Stopwatch.GetTimestamp() - p0) * 1000.0 / Stopwatch.Frequency; profPaints++; } return; }
+            }
+            else if (lastCard) { lastCard = false; forceFull = true; } // the old way draws everything once after the card
             if (dibOn)
             {
                 try
                 {
                     if (!EnsureDib()) throw new Exception("no memory picture");
-                    var clip = Rectangle.Intersect(e.ClipRectangle, new Rectangle(0, 0, dibW, dibH));
+                    var wc = e.ClipRectangle; // window pixels; the frame may be drawn smaller (rf)
+                    var cl0 = rf == 1f ? wc : Rectangle.FromLTRB((int)Math.Floor(wc.Left / rf) - 1, (int)Math.Floor(wc.Top / rf) - 1, (int)Math.Ceiling(wc.Right / rf) + 1, (int)Math.Ceiling(wc.Bottom / rf) + 1);
+                    var clip = Rectangle.Intersect(cl0, new Rectangle(0, 0, dibW, dibH));
                     if (forceFull) clip = new Rectangle(0, 0, dibW, dibH);
+                    if (rf != 1f && paintRgn != null) { paintRgn.Dispose(); paintRgn = null; } // (the exact spots are in window pixels)
                     if (clip.Width <= 0 || clip.Height <= 0) return;
-                    using (var bg = Graphics.FromImage(dibPic))
+                    using (var bg = Gfx.Open(dibPic))
                     {
                         if (paintRgn != null && !forceFull) { bg.SetClip(paintRgn, CombineMode.Replace); bg.SetClip(clip, CombineMode.Intersect); } else bg.SetClip(clip);
                         if (paintRgn != null) { paintRgn.Dispose(); paintRgn = null; }
-                        try { PaintCore(new PaintEventArgs(bg, clip)); }
+                        try { PaintCore(bg, clip); }
                         catch (Exception ex2)
                         {
                             Paths.Log(ex2, "paint");
@@ -5051,15 +5930,26 @@ namespace JackboxPartyLauncher
                         }
                     }
                     Native.GdiFlush();
-                    IntPtr hdc = e.Graphics.GetHdc();
-                    try { Native.BitBlt(hdc, clip.X, clip.Y, clip.Width, clip.Height, dibDc, clip.X, clip.Y, 0x00CC0020); } // SRCCOPY
-                    finally { e.Graphics.ReleaseHdc(hdc); }
+                    // to the screen: the processor's picture is copied in (with a graphics card everything is drawn there instead)
+                    {
+                        IntPtr hdc = e.Graphics.GetHdc();
+                        try
+                        {
+                            if (rf == 1f) Native.BitBlt(hdc, clip.X, clip.Y, clip.Width, clip.Height, dibDc, clip.X, clip.Y, 0x00CC0020); // SRCCOPY
+                            else
+                            {
+                                Native.SetStretchBltMode(hdc, 4); // HALFTONE: smooth stretching
+                                Native.StretchBlt(hdc, (int)(clip.X * rf), (int)(clip.Y * rf), (int)Math.Ceiling(clip.Width * rf), (int)Math.Ceiling(clip.Height * rf), dibDc, clip.X, clip.Y, clip.Width, clip.Height, 0x00CC0020);
+                            }
+                        }
+                        finally { e.Graphics.ReleaseHdc(hdc); }
+                    }
                     if (profOn) { profPaint += (Stopwatch.GetTimestamp() - p0) * 1000.0 / Stopwatch.Frequency; profPaints++; }
                     return;
                 }
                 catch (Exception ex) { DibFailed(ex); return; }
             }
-            try { PaintCore(e); if (profOn) { profPaint += (Stopwatch.GetTimestamp() - p0) * 1000.0 / Stopwatch.Frequency; profPaints++; } }
+            try { PaintCore(e.Graphics, e.ClipRectangle); if (profOn) { profPaint += (Stopwatch.GetTimestamp() - p0) * 1000.0 / Stopwatch.Frequency; profPaints++; } }
             catch (Exception ex)
             {
                 Paths.Log(ex, "paint");
@@ -5069,12 +5959,62 @@ namespace JackboxPartyLauncher
         }
 
         bool firstPaintLogged;
-        void PaintCore(PaintEventArgs e)
+        // hardware acceleration on or off (Settings remembers it, Ctrl+Shift+G is for this run only)
+        bool noGpu; // no graphics card could be used here
+        void SwitchCard(bool on, bool remember)
+        {
+            string msg;
+            if (!on) { if (card != null) { card.Dispose(); card = null; } lastCard = false; msg = "Hardware acceleration off: the processor draws"; }
+            else
+            {
+                if (card == null)
+                {
+                    card = new D2DCore(Handle);
+                    if (card.Ok) card.Prepare(ClientSize.Width, ClientSize.Height);
+                    if (!card.Ok) { card.Dispose(); card = null; noGpu = true; msg = "No graphics card found: the processor keeps drawing"; on = false; remember = false; }
+                    else msg = "Hardware acceleration on: the graphics card draws";
+                }
+                else msg = "Hardware acceleration on: the graphics card draws";
+            }
+            if (remember) { prefs.NoCard = !on; prefs.Save(); }
+            if (settingsOpen) Msg(msg + ".", card != null); else ShowToast(msg + " (Ctrl+Shift+G to switch)");
+            Paths.Trace(card != null ? "hardware acceleration on" : "hardware acceleration off");
+            forceFull = true; FullFor(300); settingsDirty = true; panelSnapStale = true; Invalidate();
+        }
+
+        // one frame drawn by the graphics card; false: the card gave up, the old way takes over
+        int cardErrors;
+        bool PaintOnCard(Rectangle clip)
+        {
+            if (card.InFrame) return true; // a frame is already being drawn (asked again from inside it)
+            bool fresh;
+            if (!card.Begin(ClientSize.Width, ClientSize.Height, out fresh)) { Paths.Trace("Direct2D drawing off: " + card.Why); card.Dispose(); card = null; forceFull = true; return false; }
+            var full = new Rectangle(0, 0, ClientSize.Width, ClientSize.Height);
+            if (fresh || !lastCard || forceFull) clip = full; // what is on the card's screen is old: all of it is drawn
+            clip = Rectangle.Intersect(clip, full);
+            if (paintRgn != null) { paintRgn.Dispose(); paintRgn = null; }
+            var g = new Gfx(card);
+            g.SetClip(clip); g.BaseDepth = 1;
+            try { PaintCore(g, clip); }
+            catch (Exception ex)
+            {
+                Paths.Log(ex, "card paint");
+                if (++cardErrors > 3) { g.PopTo(0); bool l0; card.End(out l0); Paths.Trace("Direct2D drawing off after errors"); card.Dispose(); card = null; forceFull = true; Invalidate(); return false; }
+            }
+            g.PopTo(0);
+            bool lost;
+            if (!card.End(out lost)) { Paths.Trace("Direct2D drawing off: " + card.Why); card.Dispose(); card = null; forceFull = true; Invalidate(); return false; }
+            if (lost) { forceFull = true; Invalidate(); }
+            lastCard = true;
+            return true;
+        }
+
+        void PaintCore(Gfx g0, Rectangle clipRect)
         {
             if (inSizeMove && sizeSnap != null)
             {
                 // mid-drag: the last picture as it is, and the launcher color around it (never black)
-                var sg = e.Graphics; sg.ResetTransform();
+                var sg = g0; sg.ResetTransform();
                 sg.CompositingMode = CompositingMode.SourceCopy;
                 sg.DrawImageUnscaled(sizeSnap, 0, 0);
                 using (var b = new SolidBrush(C.Bg))
@@ -5091,13 +6031,25 @@ namespace JackboxPartyLauncher
             buildsThisFrame = 0;
             if (buildsPending) { buildsPending = false; FullFor(120); } // keep drawing until every tile has its new picture
             if (!firstPaintLogged) { firstPaintLogged = true; Paths.Trace("first frame drawn"); }
-            var g = e.Graphics;
+            var g = g0;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAlias;
             g.InterpolationMode = InterpolationMode.Bilinear;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.CompositingQuality = CompositingQuality.HighSpeed;
 
+            if (settingsAnim > 0f && g.OnCard)
+            {
+                // Settings on the graphics card: the launcher itself is drawn under the panel (about a millisecond),
+                // so opening Settings no longer stops to make a full screen still picture first
+                ApplyView(g);
+                RenderScene(g);
+                g.ResetTransform(); ApplyView(g);
+                DrawSettings(g);
+                DrawQuitAsk(g);
+                return;
+            }
+            if (settingsAnim > 0f && bgSharp == null) TakeSnapshot(); // the processor draws Settings: a still picture underneath, made once
             if (settingsAnim > 0f && bgSharp != null)
             {
                 // Settings: a still picture of the launcher sits underneath and only a dark layer fades over it.
@@ -5118,8 +6070,8 @@ namespace JackboxPartyLauncher
             ApplyView(g);
             var sw = Stopwatch.StartNew();
             RenderScene(g);
-            WatchFrameTime(sw.Elapsed.TotalMilliseconds, e.ClipRectangle);
-            PerfFrame(sw.Elapsed.TotalMilliseconds, e.ClipRectangle.Width >= ClientSize.Width * 0.9f && e.ClipRectangle.Height >= ClientSize.Height * 0.9f);
+            WatchFrameTime(sw.Elapsed.TotalMilliseconds, clipRect);
+            PerfFrame(sw.Elapsed.TotalMilliseconds, clipRect.Width >= ClientSize.Width * 0.9f && clipRect.Height >= ClientSize.Height * 0.9f);
         }
 
         // ---- automatic "lite" mode for slow PCs: if full frames are too slow, drop the costly effects
@@ -5171,14 +6123,20 @@ namespace JackboxPartyLauncher
         }
 
         Bitmap bgLayer;
-        void RenderScene(Graphics g)
+        void RenderScene(Gfx g)
         {
             if (profOn) { if (!profSw.IsRunning) profSw.Start(); profLast = profSw.Elapsed.TotalMilliseconds; }
-            if (bgLayer == null)
+            if (g.OnCard)
+            {
+                // on the card the background is simply drawn (a full window picture copied every frame cost more)
+                g.Clear(C.Bg);
+                if (!lite) DrawBackdrop(g);
+            }
+            else if (bgLayer == null)
             {
                 // covers the whole window (in fullscreen, also the space beside the launcher)
                 bgLayer = new Bitmap(Math.Max(1, ClientSize.Width), Math.Max(1, ClientSize.Height), PixelFormat.Format32bppPArgb);
-                using (var bg = Graphics.FromImage(bgLayer))
+                using (var bg = Gfx.Open(bgLayer))
                 {
                     bg.Clear(C.Bg);
                     bg.SmoothingMode = SmoothingMode.AntiAlias;
@@ -5187,6 +6145,7 @@ namespace JackboxPartyLauncher
                     if (!lite) DrawBackdrop(bg);
                 }
             }
+            if (!g.OnCard)
             {
                 var st = g.Save();
                 g.ResetTransform();
@@ -5342,7 +6301,7 @@ namespace JackboxPartyLauncher
             if (best != oskSel) { oskSel = best; Sfx.Play("hover"); }
             return true;
         }
-        void DrawOsk(Graphics g)
+        void DrawOsk(Gfx g)
         {
             if (!oskOpen || (oskTarget != null && !settingsOpen)) return;
             double now = clock.Elapsed.TotalMilliseconds;
@@ -5395,7 +6354,7 @@ namespace JackboxPartyLauncher
 
         // Leaving for real. The box guy jumps out of the monitor at you as a goodbye (Windows only).
         bool jumping;
-        void Leave(bool fromDialog)
+        new void Leave(bool fromDialog)
         {
             if (closing) return;
             closing = true;
@@ -5409,8 +6368,8 @@ namespace JackboxPartyLauncher
                     startC = new PointF(QuitBox.X + QuitBox.Width / 2, QuitBox.Y); startH = 176 * guy.Height / (float)guy.Width;
                 }
                 else { startC = new PointF(16 + 50, 46); startH = HeaderH; }
-                var sp = PointToScreen(new Point((int)(startC.X * scale + offX), (int)(startC.Y * scale + offY)));
-                var j = new GuyJump(guy, sp, startH * scale, Screen.FromControl(this).Bounds);
+                var sp = PointToScreen(new Point((int)((startC.X * scale + offX) * rf), (int)((startC.Y * scale + offY) * rf)));
+                var j = new GuyJump(guy, sp, startH * scale * rf, Screen.FromControl(this).Bounds);
                 j.Done = () => { try { Application.Exit(); } catch { } };
                 jumping = true;
                 j.Begin();
@@ -5420,7 +6379,7 @@ namespace JackboxPartyLauncher
 
         // "Pack it up?": the box guy peeks over the card, and ducks into it when you leave
         // ---- "Did the room like it?" after a game: a small card that goes away on its own
-        bool voteAsk; string voteKey, voteName; int voteMins, voteOver = -1, voteChosen = -1; double voteAt, voteDoneAt;
+        bool voteAsk; string voteKey, voteName; int voteOver = -1, voteChosen = -1; double voteAt, voteDoneAt;
         // small and quiet: a corner card, mouse only (no key or button can answer it by accident), gone in 6 seconds
         const double VoteShowMs = 6000; double votePaused;
         static RectangleF VoteBox { get { return new RectangleF(W - 26 - 320, H - 128, 320, 84); } }
@@ -5429,7 +6388,7 @@ namespace JackboxPartyLauncher
         static readonly string[] VoteLabels = { "LOVED IT", "OK", "SKIP NEXT TIME" };
         void AskVote(string key, string name, int mins)
         {
-            voteAsk = true; voteKey = key; voteName = name; voteMins = mins; voteOver = -1; voteChosen = -1;
+            voteAsk = true; voteKey = key; voteName = name; voteOver = -1; voteChosen = -1;
             voteAt = clock.Elapsed.TotalMilliseconds + 900; // after the launcher has come back
             FullFor(1500);
         }
@@ -5448,7 +6407,7 @@ namespace JackboxPartyLauncher
             FullFor(700);
         }
         bool VoteVisible { get { return voteAsk && clock.Elapsed.TotalMilliseconds >= voteAt; } }
-        void DrawVote(Graphics g)
+        void DrawVote(Gfx g)
         {
             if (!voteAsk) return;
             double now = clock.Elapsed.TotalMilliseconds;
@@ -5505,12 +6464,12 @@ namespace JackboxPartyLauncher
         RectangleF helpLinkR; bool helpLinkHover; const string DevUrl = "https://github.com/yunvalenzuela";
         bool footHover; RectangleF footR; // the hint line at the bottom: points to the shortcuts list
         void ToggleHelp() { helpOpen = !helpOpen; if (helpOpen) { hoverTile = -1; infoItem = -1; infoPending = -1; overTool = null; } helpAt = clock.Elapsed.TotalMilliseconds; Sfx.Play(helpOpen ? "swoosh" : "click"); FullFor(400); }
-        void DrawHelp(Graphics g)
+        void DrawHelp(Gfx g)
         {
             if (!helpOpen) return;
             float a = Draw.EaseOut(Draw.Clamp01((float)(clock.Elapsed.TotalMilliseconds - helpAt) / 160f));
             using (var b = new SolidBrush(C.A(Color.FromArgb(10, 6, 22), 0.72f * a))) { float ey = offY / scale; g.FillRectangle(b, -offX / scale - 2, -ey - 2, W + offX / scale * 2 + 4, H + ey * 2 + 4); }
-            var box = new RectangleF((W - 700) / 2f, Math.Max(92, (H - 532) / 2f), 700, 532); box.Y += (1 - a) * 16;
+            var box = new RectangleF((W - 700) / 2f, Math.Max(16, (H - 532) / 2f), 700, 532); box.Y += (1 - a) * 16; // centered in the window (it used to stay below the header)
             using (var path = Draw.RR(box, 22))
             {
                 using (var b = new SolidBrush(C.A(Color.FromArgb(34, 19, 56), a))) g.FillPath(b, path);
@@ -5521,15 +6480,15 @@ namespace JackboxPartyLauncher
             var rows = new[] {
                 new[] { "Open or play", "Enter", "A" },
                 new[] { "Back", "Esc", "B" },
-                new[] { "Packs or games", "Tab", "LT|RT" },
-                new[] { "Search", "Type", "LS|RS" },
-                new[] { "Settings", "Ctrl + ,", "SEL" },
-                new[] { "Edit a pack or game", "Right-click", "SEL:hold" },
-                new[] { "Surprise me", "Ctrl+R", "Y" },
                 new[] { "Favorite", "Click the heart", "X" },
+                new[] { "Surprise me", "Ctrl + R", "Y" },
+                new[] { "Packs or games", "Tab", "LT|RT" },
                 new[] { "Next or previous pack", "Page Up / Down", "LB|RB" },
-                new[] { "Full screen", "F11", "START" },
+                new[] { "Search", "Type", "LS|RS" },
                 new[] { "Bigger or smaller tiles", "Ctrl + / -", "LB|RS" },
+                new[] { "Edit a pack or game", "Right-click", "SEL:hold" },
+                new[] { "Settings", "Ctrl + ,", "SEL" },
+                new[] { "Full screen", "F11", "START" },
                 new[] { "This list", "F1", "START:hold" } };
             float c0 = box.X + 40, c1 = box.X + 300, c2 = box.X + 500, y0 = box.Y + 70, rh = 25;
             Draw.Txt(g, fLabel, "ACTION", C.A(C.Yellow, a), c0, y0);
@@ -5598,7 +6557,7 @@ namespace JackboxPartyLauncher
         }
 
         double startDownAt; bool startUsed;
-        bool quitAsk, quitLeaving; int quitFocus = 0, quitOver = -1; double quitAt, quitLeaveAt;
+        bool quitAsk, quitLeaving; int quitOver = -1; double quitAt, quitLeaveAt;
         // a question with a longer explanation gets a taller box, so its text is never cut off
         RectangleF QuitBox { get { float h = askDo != null ? 240 : 196; return new RectangleF((W - 440) / 2f, 230 - (h - 196) / 2, 440, h); } }
         int QuitBtnCount { get { return askThird != null && askDo != null ? 3 : 2; } }
@@ -5608,7 +6567,7 @@ namespace JackboxPartyLauncher
             float gap = 12, w = n == 3 ? 118 : 178, x0 = b.X + (b.Width - n * w - (n - 1) * gap) / 2;
             return new RectangleF(x0 + i * (w + gap), b.Bottom - 68, w, 46);
         }
-        void AskQuit() { askDo = null; quitAsk = true; quitLeaving = false; quitFocus = 0; quitOver = -1; quitAt = clock.Elapsed.TotalMilliseconds; Sfx.Play("swoosh"); FullFor(400); }
+        void AskQuit() { askDo = null; quitAsk = true; quitLeaving = false; quitOver = -1; quitAt = clock.Elapsed.TotalMilliseconds; Sfx.Play("swoosh"); FullFor(400); }
 
         // the same box, for any question (like removing a pack): the box guy peeks over it too
         Action askDo; string askTitle, askText, askNo, askYes;
@@ -5618,10 +6577,10 @@ namespace JackboxPartyLauncher
         void Confirm(string title, string text, string no, string yes, Action onYes, Action onNo)
         {
             askTitle = title; askText = text; askNo = no; askYes = yes; askDo = onYes; askNoDo = onNo; askThird = null;
-            quitAsk = true; quitLeaving = false; quitFocus = 0; quitOver = -1; quitAt = clock.Elapsed.TotalMilliseconds;
+            quitAsk = true; quitLeaving = false; quitOver = -1; quitAt = clock.Elapsed.TotalMilliseconds;
             if (settingsOpen) foreach (var tb in AllBoxes) tb.Visible = false; // real Windows boxes would show through the card
             controlsShown = false;
-            Sfx.Play("swoosh"); FullFor(400); settingsDirty = true;
+            Sfx.Play("swoosh"); FullFor(400); settingsDirty = true; RepaintAll();
         }
         // three answers: KEEP IT, a middle one and a right one
         void Confirm3(string title, string text, string keep, string mid, string right, Action onRight, Action onMid)
@@ -5650,10 +6609,10 @@ namespace JackboxPartyLauncher
                 else if (leftButton && noAct != null) noAct(); // Esc or a click outside the box only closes it
                 return;
             }
-            if (leave) { quitLeaving = true; quitLeaveAt = clock.Elapsed.TotalMilliseconds; quitFocus = 1; Sfx.Play("back"); FullFor(900); return; } // he ducks, then the window closes
+            if (leave) { quitLeaving = true; quitLeaveAt = clock.Elapsed.TotalMilliseconds; Sfx.Play("back"); FullFor(900); return; } // he ducks, then the window closes
             quitAsk = false; FullFor(300); Sfx.Play("click");
         }
-        void DrawQuitAsk(Graphics g)
+        void DrawQuitAsk(Gfx g)
         {
             if (!quitAsk) return;
             g.CompositingMode = CompositingMode.SourceOver;
@@ -5750,7 +6709,7 @@ namespace JackboxPartyLauncher
             DropSnapshot();
             int w = Math.Max(1, ClientSize.Width), h = Math.Max(1, ClientSize.Height);
             bgSharp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(bgSharp))
+            using (var g = Gfx.Open(bgSharp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = TextRenderingHint.AntiAlias;
@@ -5796,7 +6755,7 @@ namespace JackboxPartyLauncher
                 }
                 Marshal.Copy(px, 0, data.Scan0, px.Length);
             }
-            finally { bmp.UnlockBits(data); }
+            finally { bmp.UnlockBits(data); Gfx.Touch(bmp); }
         }
 
         void DropSnapshot()
@@ -5849,7 +6808,7 @@ namespace JackboxPartyLauncher
             return Rectangle.FromLTRB((int)Math.Floor(r.X * scale + offX) - 1, (int)Math.Floor(r.Y * scale + offY) - 1, (int)Math.Ceiling(r.Right * scale + offX) + 1, (int)Math.Ceiling(r.Bottom * scale + offY) + 1);
         }
 
-        void DrawConfetti(Graphics g)
+        void DrawConfetti(Gfx g)
         {
             if (lite || confetti == null || settingsAnim > 0.98f) return;
             float sec = (float)clock.Elapsed.TotalSeconds;
@@ -5874,8 +6833,8 @@ namespace JackboxPartyLauncher
         }
 
         // ---- the header's sign board dots twinkle now and then (Background C)
-        void DrawTwinkles(Graphics g) { }
-        void DrawHeaderTwinkles(Graphics g, float ext, float sec)
+        void DrawTwinkles(Gfx g) { }
+        void DrawHeaderTwinkles(Gfx g, float ext, float sec)
         {
             if (lite || bulbCream == null) return;
             const int Slots = 22; const double Period = 3.2;
@@ -5898,7 +6857,7 @@ namespace JackboxPartyLauncher
             }
         }
 
-        void DrawBackdrop(Graphics g)
+        void DrawBackdrop(Gfx g)
         {
             if (glowPurple == null) { glowPurple = GlowSprite(260, C.Purple, 0.16f); glowPink = GlowSprite(220, C.Pink, 0.10f); }
             // the header's purple spotlight carries on down onto the page
@@ -5912,7 +6871,7 @@ namespace JackboxPartyLauncher
         {
             int px2 = (int)(r * 2 * scale);
             var bmp = new Bitmap(px2, px2, PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(bmp))
+            using (var g = Gfx.Open(bmp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.ScaleTransform(scale, scale);
@@ -5921,7 +6880,7 @@ namespace JackboxPartyLauncher
             return bmp;
         }
 
-        static void Glow(Graphics g, float cx, float cy, float r, Color c, float a)
+        static void Glow(Gfx g, float cx, float cy, float r, Color c, float a)
         {
             using (var path = new GraphicsPath())
             {
@@ -5947,7 +6906,7 @@ namespace JackboxPartyLauncher
             float ext = ExtX;
             int w = (int)Math.Ceiling((W + 2 * ext) * scale) + 2, h = (int)Math.Ceiling(HeaderH * scale);
             headerBg = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(headerBg))
+            using (var g = Gfx.Open(headerBg))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.ScaleTransform(scale, scale);
@@ -5986,13 +6945,13 @@ namespace JackboxPartyLauncher
                     for (int i = row; i < row + d.Width * 4; i++) px[i] = (byte)(px[i] * f);
                 }
                 Marshal.Copy(px, 0, d.Scan0, px.Length);
-                headerBg.UnlockBits(d);
+                headerBg.UnlockBits(d); Gfx.Touch(headerBg);
             }
             headerStripes = null;
 
             float gh = HeaderH - 6, gw = guy.Width * gh / guy.Height;
             guySmall = new Bitmap(Math.Max(1, (int)Math.Round(gw * scale)), Math.Max(1, (int)Math.Round(gh * scale)), PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(guySmall))
+            using (var g = Gfx.Open(guySmall))
             {
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -6004,7 +6963,7 @@ namespace JackboxPartyLauncher
                 int gw2 = Math.Max(4, (int)((gw + pad * 2) / 4)), gh2 = Math.Max(4, (int)((gh + pad * 2) / 4));
                 using (var small = new Bitmap(gw2, gh2, PixelFormat.Format32bppArgb))
                 {
-                    using (var g = Graphics.FromImage(small))
+                    using (var g = Gfx.Open(small))
                     {
                         g.InterpolationMode = InterpolationMode.HighQualityBilinear;
                         g.DrawImage(guy, new RectangleF(pad / 4, pad / 4, gw / 4, gh / 4));
@@ -6018,7 +6977,7 @@ namespace JackboxPartyLauncher
                     small.UnlockBits(d);
                     BoxBlur(small, 2); BoxBlur(small, 2); BoxBlur(small, 2);
                     guyGlow = new Bitmap(Math.Max(1, (int)((gw + pad * 2) * scale)), Math.Max(1, (int)((gh + pad * 2) * scale)), PixelFormat.Format32bppPArgb);
-                    using (var g = Graphics.FromImage(guyGlow))
+                    using (var g = Gfx.Open(guyGlow))
                     {
                         g.InterpolationMode = InterpolationMode.HighQualityBilinear;
                         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -6030,7 +6989,7 @@ namespace JackboxPartyLauncher
             {
                 float tw = W - 120, th = 70;
                 titleLayer = new Bitmap((int)Math.Ceiling(tw * scale), (int)Math.Ceiling(th * scale), PixelFormat.Format32bppPArgb);
-                using (var g = Graphics.FromImage(titleLayer))
+                using (var g = Gfx.Open(titleLayer))
                 {
                     g.SmoothingMode = SmoothingMode.AntiAlias;
                     g.TextRenderingHint = TextRenderingHint.AntiAlias;
@@ -6076,7 +7035,7 @@ namespace JackboxPartyLauncher
         {
             const float R = 11; // sprite radius
             var bmp = new Bitmap((int)Math.Ceiling(R * 2 * scale), (int)Math.Ceiling(R * 2 * scale), PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(bmp))
+            using (var g = Gfx.Open(bmp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.ScaleTransform(scale, scale);
@@ -6093,7 +7052,7 @@ namespace JackboxPartyLauncher
             return bmp;
         }
 
-        void DrawBulbs(Graphics g, float ext, float sec)
+        void DrawBulbs(Gfx g, float ext, float sec)
         {
             int first = (int)Math.Floor((-ext + 6) / BulbGap), last = (int)Math.Ceiling((W + ext - 6) / BulbGap);
             for (int i = first; i <= last; i++)
@@ -6119,8 +7078,9 @@ namespace JackboxPartyLauncher
         float GearAngle { get { if (lite) return 0; double q = gearHover > 0.05f ? 1.5 : 0.5; return (float)((Math.Round(gearSpin * 0.25 / q) * q) % 45.0); } }
         readonly Dictionary<string, Bitmap> drawCache = new Dictionary<string, Bitmap>();
         float drawCacheScale;
-        void CachedDraw(Graphics g, string key, RectangleF area, Action<Graphics> draw)
+        void CachedDraw(Gfx g, string key, RectangleF area, Action<Gfx> draw)
         {
+            if (g.OnCard) { draw(g); return; } // the graphics card draws these shapes directly (and right at any size, also mid-resize)
             if (drawCacheScale != scale) { foreach (var b in drawCache.Values) b.Dispose(); drawCache.Clear(); drawCacheScale = scale; }
             // snap the area to whole screen pixels so the copy lands exactly where the drawing would have
             float[] el; using (var m = g.Transform) el = m.Elements;
@@ -6132,7 +7092,7 @@ namespace JackboxPartyLauncher
             {
                 int w = Math.Max(1, (int)Math.Ceiling(snapped.Width * scale)), h = Math.Max(1, (int)Math.Ceiling(snapped.Height * scale));
                 bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-                using (var cg = Graphics.FromImage(bmp))
+                using (var cg = Gfx.Open(bmp))
                 {
                     cg.SmoothingMode = SmoothingMode.AntiAlias; cg.PixelOffsetMode = g.PixelOffsetMode;
                     cg.ScaleTransform(el[0], el[3]); cg.TranslateTransform(-snapped.X, -snapped.Y);
@@ -6150,7 +7110,7 @@ namespace JackboxPartyLauncher
         }
 
         Bitmap headerComp, headerCompFor; float headerCompTx; RectangleF titleKeepOut;
-        void DrawHeader(Graphics g)
+        void DrawHeader(Gfx g)
         {
             if (headerBg == null) BuildHeaderLayers();
             float ext = ExtX;
@@ -6160,7 +7120,7 @@ namespace JackboxPartyLauncher
             float ta0 = Draw.EaseOut(Draw.Clamp01((float)(SinceShown - 0) / 320f));
             // once the title has arrived, the header background and the title are one ready-made picture,
             // copied in as-is (no blending): two large see-through layers fewer on every frame
-            bool useComp = ta0 >= 1f && !IsMono;
+            bool useComp = ta0 >= 1f && !IsMono && !g.OnCard; // (on the card blending is free: no ready-made header picture)
             if (useComp)
             {
                 int cw = Math.Max(1, (int)Math.Ceiling((W + 2 * ext) * scale)), chh = Math.Max(1, (int)Math.Ceiling(HeaderH * scale));
@@ -6168,7 +7128,7 @@ namespace JackboxPartyLauncher
                 {
                     if (headerComp != null) headerComp.Dispose();
                     headerComp = new Bitmap(cw, chh, PixelFormat.Format32bppPArgb);
-                    using (var cg = Graphics.FromImage(headerComp))
+                    using (var cg = Gfx.Open(headerComp))
                     {
                         cg.Clear(StageEdge); // fully solid, so it can be copied in without blending
                         cg.TranslateTransform(ext * scale, 0); cg.ScaleTransform(scale, scale);
@@ -6237,9 +7197,8 @@ namespace JackboxPartyLauncher
         // minimize, full screen and close: little cardboard tags hanging on strings from the top edge.
         // They sway a touch all the time and swing when you point at them.
         float[] tagSwing = new float[3], tagVel = new float[3];
-        void DrawWindowButtons(Graphics g)
+        void DrawWindowButtons(Gfx g)
         {
-            if (TagsOut) return; // they hang in their own window, over the window's top edge
             var rects = new[] { MinR, FullR, CloseR };
             float[] ax = new float[3], str = new float[3];
             for (int i = 0; i < 3; i++) { ax[i] = rects[i].X + rects[i].Width / 2; str[i] = 0.5f + i * 0.8f; }
@@ -6258,12 +7217,12 @@ namespace JackboxPartyLauncher
 
         // the cardboard tags: hanging from (ax, top) on strings of the given lengths; size scales the tags
         internal static bool TagsStill;
-        internal static void DrawTags(Graphics g, float[] axs, float top, float[] strs, float[] swing, float[] hov, bool fs, float sec, float size)
+        internal static void DrawTags(Gfx g, float[] axs, float top, float[] strs, float[] swing, float[] hov, bool fs, float sec, float size)
         {
             for (int i = 0; i < 3; i++)
                 DrawTag(g, i, axs[i], top, strs[i], TagsStill ? 0 : swing[i] + (float)Math.Sin(sec * 1.3 + i * 1.7) * 2f, hov[i], fs, size);
         }
-        internal static void DrawTag(Graphics g, int i, float ax, float top, float str, float ang, float hovI, bool fs, float size)
+        internal static void DrawTag(Gfx g, int i, float ax, float top, float str, float ang, float hovI, bool fs, float size)
         {
             var cardTop = Color.FromArgb(206, 160, 96); var cardBot = Color.FromArgb(172, 126, 68); var edge = Color.FromArgb(130, 92, 46);
             var ink = Color.FromArgb(62, 38, 16); var red = Color.FromArgb(196, 36, 58);
@@ -6278,7 +7237,7 @@ namespace JackboxPartyLauncher
                 using (var sp = Draw.RR(new RectangleF(tr.X + 1, tr.Y + 2.5f * size, tr.Width, tr.Height), 5 * size)) using (var sb = new SolidBrush(Color.FromArgb(90, 0, 0, 0))) g.FillPath(sb, sp);
                 using (var tp = Draw.RR(tr, 5 * size))
                 {
-                    using (var lg = new LinearGradientBrush(new RectangleF(tr.X, tr.Y - 1, tr.Width, tr.Height + 2), C.Lerp(cardTop, Color.FromArgb(232, 194, 128), hov[i] * 0.6f), cardBot, LinearGradientMode.Vertical) { WrapMode = WrapMode.TileFlipXY }) g.FillPath(lg, tp);
+                    using (var lg = Gfx.Lin(new RectangleF(tr.X, tr.Y - 1, tr.Width, tr.Height + 2), C.Lerp(cardTop, Color.FromArgb(232, 194, 128), hov[i] * 0.6f), cardBot, LinearGradientMode.Vertical)) g.FillPath(lg, tp);
                     using (var pen = new Pen(edge, 1f)) g.DrawPath(pen, tp);
                 }
                 using (var hb = new SolidBrush(Color.FromArgb(150, 90, 60, 30))) g.FillEllipse(hb, -1.6f * size, str + 2.2f * size, 3.2f * size, 3.2f * size); // the hole the string goes through
@@ -6305,37 +7264,10 @@ namespace JackboxPartyLauncher
             }
         }
 
-        // ---- in a window, the tags hang in a see-through window of their own, so their strings come
-        // down from above the launcher and the tags hang over its top edge (like the box guy pops out)
-        TagWindow tagWin; bool tagWinFailed;
-        bool TagsOut { get { return tagWin != null && !tagWinFailed && !fullscreen; } }
-        void CreateTagWindow()
-        {
-            if (true || IsMono || tagWin != null) return; // (tried: hanging over the edge looked odd)
-            try { tagWin = new TagWindow(baseScale); tagWin.Pressed = i => { if (i == 0) WindowState = FormWindowState.Minimized; else if (i == 1) SetFullscreen(!fullscreen); else Leave(false); }; tagWin.Show(this); }
-            catch (Exception ex) { tagWinFailed = true; Paths.Log(ex, "tag window"); try { if (tagWin != null) tagWin.Dispose(); } catch { } tagWin = null; }
-        }
-        void UpdateTagWindow()
-        {
-            if (tagWin == null || tagWinFailed) return;
-            bool show = !fullscreen && !hiddenForGame && WindowState != FormWindowState.Minimized && Visible;
-            float alpha = show ? Math.Min(appear, closeFade) * (1 - Draw.Clamp01(settingsAnim * 1.4f)) : 0f;
-            try
-            {
-                if (alpha < 0.01f) { if (tagWin.Visible) tagWin.Hide(); return; }
-                if (!tagWin.Visible) tagWin.Show(this);
-                var origin = PointToScreen(Point.Empty);
-                tagWin.Draw(origin.X + (int)Math.Round(TagWindow.OX * baseScale), origin.Y + (int)Math.Round(TagWindow.OY * baseScale),
-                    tagSwing, new[] { minHover, fullHover, closeHover }, fullscreen, (float)clock.Elapsed.TotalSeconds, alpha);
-            }
-            catch (Exception ex) { tagWinFailed = true; Paths.Log(ex, "tag window"); try { tagWin.Hide(); } catch { } }
-        }
-
         // the tags swing like a pendulum: pointing at one gives it a push
         bool[] tagWasOver = new bool[3];
         void UpdateTags(float dt)
         {
-            if (TagsOut) { int hv = tagWin.HoverIndex; overMin = hv == 0; overFull = hv == 1; overClose = hv == 2; }
             bool[] over = { overMin, overFull, overClose };
             for (int i = 0; i < 3; i++)
             {
@@ -6346,7 +7278,7 @@ namespace JackboxPartyLauncher
             }
         }
 
-        void DrawSearch(Graphics g, float a)
+        void DrawSearch(Gfx g, float a)
         {
             var r = SearchR;
             float f = searchFocusAnim;
@@ -6392,7 +7324,7 @@ namespace JackboxPartyLauncher
         }
 
         // sound effects on/off: a little sparkle (crossed out when off)
-        void DrawSfxButton(Graphics g, float a)
+        void DrawSfxButton(Gfx g, float a)
         {
             var r = Draw.Grow(SfxR, 1 + 0.08f * sfxHover);
             using (var b = new SolidBrush(C.A(C.Yellow, (0.08f + 0.14f * sfxHover) * a))) g.FillEllipse(b, r);
@@ -6410,7 +7342,7 @@ namespace JackboxPartyLauncher
             else using (var pen = new Pen(C.A(C.Yellow, a), 2.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawLine(pen, cx - 9, cy + 9, cx + 9, cy - 9);
         }
 
-        void DrawMusicButton(Graphics g, float a)
+        void DrawMusicButton(Gfx g, float a)
         {
             var r = Draw.Grow(MusicR, 1 + 0.08f * musicHover);
             using (var p = new GraphicsPath())
@@ -6446,7 +7378,7 @@ namespace JackboxPartyLauncher
             }
         }
 
-        void DrawFooter(Graphics g)
+        void DrawFooter(Gfx g)
         {
             float a = Draw.Clamp01((float)(SinceShown - 900) / 500f);
             float gridA = 1 - Draw.EaseOut(Draw.Clamp01(t / 0.38f));
@@ -6465,12 +7397,10 @@ namespace JackboxPartyLauncher
                 {
                     const string full = "Type to search   \u2022   Tab: packs or games   \u2022   Arrows and Enter to pick   \u2022   Right-click edit   \u2022   F11 full screen";
                     string kb = footHover ? "All controls" : full;
-                    // the area you can point at stays the size of the full hints: when it shrank to "All controls"
-                    // the mouse fell outside it, the hints came back, and so on (the footer flickered)
                     hintsW = Draw.W(g, fCaption2, full) + 26;
                     Draw.Right(g, fCaption2, kb, C.A(footHover ? C.Yellow : C.Muted, a * gridA), right, H - 25);
                 }
-                footR = new RectangleF(W + EX - 26 - Math.Max(hintsW, 120), H - 32, Math.Max(hintsW, 120) + 4, 28);
+                footR = Draw.Grow(qr, 1.6f); // only the "?" circle (a little bigger to point at) opens the controls list
             }
             // the credit only shows when it has room beside the hints
             float cw = Draw.W(g, fCaption2, credit);
@@ -6480,7 +7410,7 @@ namespace JackboxPartyLauncher
 
         // Controller hints drawn with Xbox style button marks, right aligned; returns the width used
         static readonly Color XA = Color.FromArgb(96, 178, 56), XB = Color.FromArgb(226, 68, 60), XX = Color.FromArgb(58, 140, 230), XY = Color.FromArgb(240, 192, 48);
-        float DrawPadHints(Graphics g, float right, float y, float a)
+        float DrawPadHints(Gfx g, float right, float y, float a)
         {
             // each hint: button marks, then a short label
             var hints = new[] {
@@ -6546,7 +7476,8 @@ namespace JackboxPartyLauncher
         }
         bool PadPS { get { return prefs.PadStyle == 2 || (prefs.PadStyle == 0 && PadIsSony); } }
 
-        void DrawPadMark(Graphics g, string m, RectangleF r, float a)
+        void DrawPadMark(Gfx g, string m, RectangleF r, float a) { DrawPadMark(g, m, r, a, PadPS); }
+        void DrawPadMark(Gfx g, string m, RectangleF r, float a, bool usePs)
         {
             if (m == "SEL")
             {
@@ -6559,12 +7490,12 @@ namespace JackboxPartyLauncher
                 float cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
                 using (var pen = new Pen(C.A(Color.White, a), 1.3f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                 {
-                    if (PadPS) for (int i = -1; i <= 1; i++) g.DrawLine(pen, cx - 4.5f, cy + i * 3.2f, cx + 4.5f, cy + i * 3.2f);
+                    if (usePs) for (int i = -1; i <= 1; i++) g.DrawLine(pen, cx - 4.5f, cy + i * 3.2f, cx + 4.5f, cy + i * 3.2f);
                     else { g.DrawRectangle(pen, cx - 5, cy - 4, 6.5f, 5.5f); g.DrawLine(pen, cx - 1.5f, cy + 4, cx + 5, cy + 4); g.DrawLine(pen, cx + 5, cy + 4, cx + 5, cy - 1.5f); }
                 }
                 return;
             }
-            if (PadPS)
+            if (usePs)
             {
                 if (m.Length == 1)
                 {
@@ -6606,7 +7537,7 @@ namespace JackboxPartyLauncher
             Draw.Center(g, fIcon, m, C.A(Color.White, a), new RectangleF(r.X, r.Y + 0.5f, r.Width, r.Height));
         }
 
-        void DrawGrid(Graphics g, float te)
+        void DrawGrid(Gfx g, float te)
         {
             float gridA = 1 - Draw.EaseOut(Draw.Clamp01(t / 0.38f));
             var oldClip = g.Clip;
@@ -6646,17 +7577,14 @@ namespace JackboxPartyLauncher
                 else quickScale = false;
 
                 if (a > 0.97f && !quickScale) DrawShadow(g, r, a, h); // no shadow while a tile fades: one less see-through picture per tile
-                const bool tilted = false; // the 3D turn was removed: hover is the smooth lift and glow
                 if (h > 0.01f)
                 {
                     var glowCol = C.A(spinning ? C.Yellow : C.Pink, 0.9f * h * a);
-                    if (tilted) FillRoundQuad(g, TiltQuad(Draw.Grow(r, 1.035f), tiltX[i], tiltY[i]), 15, glowCol);
-                    else using (var gp = Draw.RR(Draw.Grow(r, 1.035f), 15)) using (var gb = new SolidBrush(glowCol)) g.FillPath(gb, gp);
+                    using (var gp = Draw.RR(Draw.Grow(r, 1.035f), 15)) using (var gb = new SolidBrush(glowCol)) g.FillPath(gb, gp);
                 }
 
                 leavingNow = !match[i];
-                if (tilted) DrawTilted(g, it.G == null ? TileImage(p) : GameTileImage(it), r, tiltX[i], tiltY[i], a, h);
-                else if (it.G == null) DrawTile(g, p, r, a);
+                if (it.G == null) DrawTile(g, p, r, a);
                 else DrawGameTile(g, it, r, a);
                 leavingNow = false; quickScale = false;
 
@@ -6772,7 +7700,7 @@ namespace JackboxPartyLauncher
 
         bool AnyFav() { foreach (var it in items) if (it.G == null ? PackHasFav(it) : IsFav(it.FavKey)) return true; return false; }
 
-        static void DrawHeart(Graphics g, float cx, float cy, float s, bool filled, float a)
+        static void DrawHeart(Gfx g, float cx, float cy, float s, bool filled, float a)
         {
             using (var path = new GraphicsPath())
             {
@@ -6892,7 +7820,9 @@ namespace JackboxPartyLauncher
                 // LB / RB: General and Catalog, like the tabs on top
                 if ((pressed & (Pad.LB | Pad.RB)) != 0 && settingsTab != 2 && !oskOpen)
                 {
-                    SettingsActivate(settingsTab == 1 ? "tab:0" : "tab:1");
+                    bool fwd = (pressed & Pad.RB) != 0; // General, Library, Stats (and around)
+                    int nx = settingsTab == 1 ? (fwd ? 0 : 3) : settingsTab == 0 ? (fwd ? 3 : 1) : (fwd ? 1 : 0);
+                    SettingsActivate("tab:" + nx);
                     setFocus = "tab:" + settingsTab; Sfx.Play("tick");
                 }
                 ltPrev = st.LT; rtPrev = st.RT; return;
@@ -6959,7 +7889,7 @@ namespace JackboxPartyLauncher
             if (filter == 1) UpdateFilter();
         }
 
-        void Segmented(Graphics g, RectangleF r, string[] labels, string keyPrefix, float pos, float a)
+        void Segmented(Gfx g, RectangleF r, string[] labels, string keyPrefix, float pos, float a)
         {
             float seg = r.Width / labels.Length;
             using (var path = Draw.RR(r, r.Height / 2)) using (var b = new SolidBrush(C.A(C.Panel, a))) g.FillPath(b, path);
@@ -6991,7 +7921,7 @@ namespace JackboxPartyLauncher
             return sb.ToString();
         }
 
-        void DrawToolbar(Graphics g)
+        void DrawToolbar(Gfx g)
         {
             float gridA0 = 1 - Draw.EaseOut(Draw.Clamp01(t / 0.38f));
             float ta0 = Draw.EaseOut(Draw.Clamp01((float)(SinceShown - 40) / 320f));
@@ -7005,7 +7935,7 @@ namespace JackboxPartyLauncher
                 toolCacheAt = tnow;
                 int w = (int)Math.Ceiling((W + 2 * EX) * scale), h = (int)Math.Ceiling((ToolBottom - ToolTop) * scale);
                 if (toolCache == null || toolCache.Width != w || toolCache.Height != h) { if (toolCache != null) toolCache.Dispose(); toolCache = new Bitmap(w, h, PixelFormat.Format32bppPArgb); }
-                using (var tg = Graphics.FromImage(toolCache))
+                using (var tg = Gfx.Open(toolCache))
                 {
                     tg.Clear(Color.Transparent);
                     tg.SmoothingMode = SmoothingMode.AntiAlias;
@@ -7021,7 +7951,7 @@ namespace JackboxPartyLauncher
             Draw.ImageAt(g, toolCache, -EX, ToolTop, 1);
         }
 
-        void DrawToolbarLive(Graphics g)
+        void DrawToolbarLive(Gfx g)
         {
             float gridA = 1 - Draw.EaseOut(Draw.Clamp01(t / 0.38f));
             float ta = Draw.EaseOut(Draw.Clamp01((float)(SinceShown - 40) / 320f));
@@ -7083,7 +8013,7 @@ namespace JackboxPartyLauncher
         // switching All / Favorites / Recent then only redraws the pills that move (much less work at 1440p)
         Bitmap row2Cache; string row2Key;
         const float Row2Top = Row2Y - 12;
-        void DrawRow2Cached(Graphics g, float a)
+        void DrawRow2Cached(Gfx g, float a)
         {
             var sb = new StringBuilder(120);
             sb.Append(sortAnim.ToString("0.000")).Append('|').Append(sortMode).Append('|').Append(catAll).Append('|').Append(catAnim.ToString("0.00"))
@@ -7094,7 +8024,7 @@ namespace JackboxPartyLauncher
             {
                 int w = (int)Math.Ceiling((W + 2 * EX) * scale), h = (int)Math.Ceiling((ToolBottom - Row2Top) * scale);
                 if (row2Cache == null || row2Cache.Width != w || row2Cache.Height != h) { if (row2Cache != null) row2Cache.Dispose(); row2Cache = new Bitmap(w, h, PixelFormat.Format32bppPArgb); }
-                using (var tg = Graphics.FromImage(row2Cache))
+                using (var tg = Gfx.Open(row2Cache))
                 {
                     tg.Clear(Color.Transparent);
                     tg.SmoothingMode = SmoothingMode.AntiAlias;
@@ -7122,7 +8052,7 @@ namespace JackboxPartyLauncher
         static readonly string[] SortNames = { "ALPHABETICAL", "PARTY PACK", "POPULARITY", "CATEGORY" };
         static readonly int[] SortOrder = { 2, 0, 3, 1 }; // menu order: popular, alphabetical, category, pack
 
-        void DrawRow2(Graphics g, float a)
+        void DrawRow2(Gfx g, float a)
         {
             // category icons, like the Megapicker: pick as many as you like
             var tags = GameInfo.BaseTags;
@@ -7193,7 +8123,7 @@ namespace JackboxPartyLauncher
         // Every icon is drawn the same height and centered on the same middle line: each one is measured once
         // (drawn small off screen, its inked area found), then moved and scaled to fit a common box.
         static readonly Dictionary<string, float[]> tagIconFit = new Dictionary<string, float[]>();
-        static void DrawTagIcon(Graphics g, string tag, float cx, float cy, float s, Color col)
+        static void DrawTagIcon(Gfx g, string tag, float cx, float cy, float s, Color col)
         {
             float[] fit;
             if (!tagIconFit.TryGetValue(tag ?? "", out fit))
@@ -7204,7 +8134,7 @@ namespace JackboxPartyLauncher
                     const int N = 96; const float S0 = 30;
                     using (var bmp = new Bitmap(N, N, PixelFormat.Format32bppArgb))
                     {
-                        using (var bg = Graphics.FromImage(bmp)) { bg.SmoothingMode = SmoothingMode.AntiAlias; DrawTagIconRaw(bg, tag, N / 2f, N / 2f, S0, Color.White); }
+                        using (var bg = Gfx.Open(bmp)) { bg.SmoothingMode = SmoothingMode.AntiAlias; DrawTagIconRaw(bg, tag, N / 2f, N / 2f, S0, Color.White); }
                         int x0 = N, y0 = N, x1 = -1, y1 = -1;
                         var d = bmp.LockBits(new Rectangle(0, 0, N, N), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
                         var px = new byte[d.Stride * N];
@@ -7226,7 +8156,7 @@ namespace JackboxPartyLauncher
             }
             DrawTagIconRaw(g, tag, cx + fit[0] * s, cy + fit[1] * s, s * fit[2], col);
         }
-        static void DrawTagIconRaw(Graphics g, string tag, float cx, float cy, float s, Color col)
+        static void DrawTagIconRaw(Gfx g, string tag, float cx, float cy, float s, Color col)
         {
             using (var pen = new Pen(col, 2.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
             using (var b = new SolidBrush(col))
@@ -7324,7 +8254,7 @@ namespace JackboxPartyLauncher
         }
 
         // sort menu (drawn above the grid)
-        void DrawCatPanel(Graphics g)
+        void DrawCatPanel(Gfx g)
         {
             catChips.Clear();
             if (catAnim < 0.01f || !gamesView) { catPanelR = RectangleF.Empty; return; }
@@ -7355,7 +8285,7 @@ namespace JackboxPartyLauncher
         }
 
         // ---- detail panel next to a tile you rest on
-        void DrawInfoPanel(Graphics g)
+        void DrawInfoPanel(Gfx g)
         {
             if (infoItem < 0 || infoItem >= items.Length || infoAnim < 0.01f || !match[infoItem]) return;
             float gridA = 1 - Draw.EaseOut(Draw.Clamp01(t / 0.38f));
@@ -7531,7 +8461,6 @@ namespace JackboxPartyLauncher
             th.Start();
         }
 
-        int dropTarget = -1; // game tile (or game row on a pack page) a picture is being dragged over
 
         Game GameUnder(Point screen, out int tile)
         {
@@ -7614,7 +8543,7 @@ namespace JackboxPartyLauncher
         {
             var l = new List<KeyValuePair<string, RectangleF>>();
             Action<string, RectangleF> add = (id, r) => l.Add(new KeyValuePair<string, RectangleF>(id, r));
-            add("tab:1", TabR(0)); add("tab:0", TabR(1));
+            add("tab:1", TabR(0)); add("tab:0", TabR(1)); add("tab:3", TabR(2));
             add("f:gname", FGName); add("f:gdesc", FGDesc);
             for (int i = 0; i < EditTagList.Length; i++) add("ge:tag:" + i, TagR(i));
             var pc = GEPicCard;
@@ -7625,9 +8554,10 @@ namespace JackboxPartyLauncher
             add("ge:pmin-", new RectangleF(pc.X + 110, sy, 24, 24)); add("ge:pmin+", new RectangleF(pc.X + 166, sy, 24, 24));
             add("ge:pmax-", new RectangleF(pc.X + 222, sy, 24, 24)); add("ge:pmax+", new RectangleF(pc.X + 278, sy, 24, 24));
             add("ge:min-", new RectangleF(pc.X + 110, sy + 32, 24, 24)); add("ge:min+", new RectangleF(pc.X + 166, sy + 32, 24, 24));
-            add("ge:cancel", new RectangleF(ModalR.X + 24, ModalR.Y + 472, 110, 34));
-            add("ge:orig", new RectangleF(ModalR.X + 142, ModalR.Y + 472, 190, 34));
-            add("ge:save", new RectangleF(ModalR.X + 856 - 200, ModalR.Y + 472, 200, 34));
+            add("ge:cancel", new RectangleF(ModalR.X + 24, ModalR.Y + 508, 110, 34));
+            add("ge:orig", new RectangleF(ModalR.X + 142, ModalR.Y + 508, 190, 34));
+            add("ge:hide", new RectangleF(ModalR.X + 340, ModalR.Y + 508, 190, 34));
+            add("ge:save", new RectangleF(ModalR.X + 856 - 200, ModalR.Y + 508, 200, 34));
             return l;
         }
 
@@ -7691,12 +8621,24 @@ namespace JackboxPartyLauncher
                     editPMin = editGame.OrigPMin > 0 ? editGame.OrigPMin : 1; editPMax = editGame.OrigPMax > 0 ? editGame.OrigPMax : 8; editMins = editGame.OrigMinutes > 0 ? editGame.OrigMinutes : 15;
                     tbGName.Text = editGame.OrigName; tbGDesc.Text = editGame.OrigDesc ?? ""; editTags = new List<string>(editGame.OrigTags);
                     Msg("Back to the original. Save to keep it.", true); return true;
+                case "hide":
+                    {
+                        if (prefs.HiddenGames == null) prefs.HiddenGames = new List<string>();
+                        string hk = FavKey(editGamePack, editGame);
+                        bool now = !prefs.HiddenGames.Contains(hk);
+                        if (now) prefs.HiddenGames.Add(hk); else prefs.HiddenGames.Remove(hk);
+                        prefs.Save(); Sfx.Play("click");
+                        if (gamesView) { RebuildItems(true); UpdateFilter(); }
+                        Msg(now ? editGame.Name + " is hidden from Games. It stays on its pack's page." : editGame.Name + " shows in Games again.", true);
+                        return true;
+                    }
                 case "cancel": editGame = null; settingsTab = 1; CloseSettings(); return true;
                 case "save": SaveGameEdit(); return true;
             }
             return true;
         }
 
+        bool GameHidden() { return editGame != null && prefs.HiddenGames != null && prefs.HiddenGames.Contains(FavKey(editGamePack, editGame)); }
         void SaveGameEdit()
         {
             var g = editGame; var p = editGamePack;
@@ -7720,7 +8662,7 @@ namespace JackboxPartyLauncher
             Sfx.Play("favon"); ShowToast("Saved changes to " + nm);
         }
 
-        void DrawGameEdit(Graphics g, float a)
+        void DrawGameEdit(Gfx g, float a)
         {
             var eg = editGame; if (eg == null) return;
             var gb = GameEditButtons().ToDictionary(kv => kv.Key, kv => kv.Value);
@@ -7750,7 +8692,7 @@ namespace JackboxPartyLauncher
                         using (var p = Draw.RR(pr, 8)) g.SetClip(p, CombineMode.Intersect);
                         float sa = (float)cv.Width / cv.Height, da = pr.Width / pr.Height;
                         var sr = sa > da ? new RectangleF((cv.Width - cv.Height * da) / 2, 0, cv.Height * da, cv.Height) : new RectangleF(0, (cv.Height - cv.Width / da) / 2, cv.Width, cv.Width / da);
-                        using (var ia = new ImageAttributes()) { ia.SetColorMatrix(new ColorMatrix { Matrix33 = a }); g.DrawImage(cv, new[] { new PointF(pr.X, pr.Y), new PointF(pr.Right, pr.Y), new PointF(pr.X, pr.Bottom) }, sr, GraphicsUnit.Pixel, ia); }
+                        using (var ia = new ImageAttributes()) { Gfx.SetAlpha(ia, a); g.DrawImage(cv, new[] { new PointF(pr.X, pr.Y), new PointF(pr.Right, pr.Y), new PointF(pr.X, pr.Bottom) }, sr, GraphicsUnit.Pixel, ia); }
                         var strip = new RectangleF(pr.X, pr.Bottom - 26, pr.Width, 26);
                         using (var b = new SolidBrush(C.A(Color.FromArgb(200, 12, 8, 24), a))) g.FillRectangle(b, strip);
                         Draw.Center(g, fCaption2, "Using the pack cover", C.A(C.Soft, a), strip);
@@ -7813,6 +8755,7 @@ namespace JackboxPartyLauncher
             }
             Btn(g, "ge:cancel", gb["ge:cancel"], "CANCEL", false, a);
             Btn(g, "ge:orig", gb["ge:orig"], "BACK TO ORIGINAL", false, a);
+            Btn(g, "ge:hide", gb["ge:hide"], GameHidden() ? "SHOW IN GAMES" : "HIDE FROM GAMES", false, a);
             Btn(g, "ge:save", gb["ge:save"], "SAVE CHANGES", true, a);
         }
 
@@ -7832,16 +8775,15 @@ namespace JackboxPartyLauncher
             if (files == null || files.Length == 0) return;
             if (files[0].EndsWith(".asar", StringComparison.OrdinalIgnoreCase)) { e.Effect = DragDropEffects.Copy; return; }
             int tile; var gm = GameUnder(new Point(e.X, e.Y), out tile);
-            hoverTile = tile; dropTarget = tile;
+            hoverTile = tile;
             if (gm != null && IsPicture(files[0])) e.Effect = DragDropEffects.Copy;
         }
 
-        protected override void OnDragLeave(EventArgs e) { base.OnDragLeave(e); dropTarget = -1; }
+        protected override void OnDragLeave(EventArgs e) { base.OnDragLeave(e); }
 
         protected override void OnDragDrop(DragEventArgs e)
         {
             base.OnDragDrop(e);
-            dropTarget = -1;
             var files = e.Data.GetData(DataFormats.FileDrop) as string[];
             if (files == null || files.Length == 0) return;
             if (files[0].EndsWith(".asar", StringComparison.OrdinalIgnoreCase)) { StartArtImport(files[0], true); return; }
@@ -7859,7 +8801,7 @@ namespace JackboxPartyLauncher
                 using (var src = Image.FromFile(file))
                 using (var outB = new Bitmap(920, 430, PixelFormat.Format24bppRgb))
                 {
-                    using (var g = Graphics.FromImage(outB))
+                    using (var g = Gfx.Open(outB))
                     {
                         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -7944,7 +8886,7 @@ namespace JackboxPartyLauncher
 
         void ShowToast(string text) { FullFor(); toast = text; toastUntil = clock.Elapsed.TotalMilliseconds + 2200; }
 
-        void DrawToast(Graphics g)
+        void DrawToast(Gfx g)
         {
             if (toast == null) return;
             double now = clock.Elapsed.TotalMilliseconds;
@@ -7963,7 +8905,7 @@ namespace JackboxPartyLauncher
         const float ShPad = 14;
         float shadowW = -1;
         static readonly bool IsMono = Type.GetType("Mono.Runtime") != null;
-        void DrawShadow(Graphics g, RectangleF r, float a, float lift)
+        void DrawShadow(Gfx g, RectangleF r, float a, float lift)
         {
             if (lite) return;
             if (shadowSprite != null && Math.Abs(shadowW - tgtW) > 0.01f) { shadowSprite.Dispose(); shadowSprite = null; }
@@ -7972,7 +8914,7 @@ namespace JackboxPartyLauncher
                 float bw = tgtW, bh = tgtW * 215f / 460f;
                 shadowW = tgtW;
                 shadowSprite = new Bitmap((int)((bw + ShPad * 2) * scale), (int)((bh + ShPad * 2) * scale), PixelFormat.Format32bppPArgb);
-                using (var sg = Graphics.FromImage(shadowSprite))
+                using (var sg = Gfx.Open(shadowSprite))
                 {
                     sg.SmoothingMode = SmoothingMode.AntiAlias;
                     sg.ScaleTransform(scale, scale);
@@ -7991,7 +8933,7 @@ namespace JackboxPartyLauncher
             if (a >= 0.99f) { g.DrawImage(shadowSprite, dest); return; }
             using (var ia = new ImageAttributes())
             {
-                ia.SetColorMatrix(new ColorMatrix { Matrix33 = a });
+                Gfx.SetAlpha(ia, a);
                 g.DrawImage(shadowSprite, Rectangle.Round(dest), 0, 0, shadowSprite.Width, shadowSprite.Height, GraphicsUnit.Pixel, ia);
             }
         }
@@ -8088,7 +9030,7 @@ namespace JackboxPartyLauncher
                 {
                     int w = Math.Min(tmp.Width, 760), h = Math.Max(1, (int)Math.Round((double)tmp.Height * w / tmp.Width));
                     b = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-                    using (var g = Graphics.FromImage(b))
+                    using (var g = Gfx.Open(b))
                     {
                         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -8103,7 +9045,7 @@ namespace JackboxPartyLauncher
         {
             int w = Math.Min(src.Width, 760), h = Math.Max(1, (int)Math.Round((double)src.Height * w / src.Width));
             var b = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(b)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.DrawImage(src, new Rectangle(0, 0, w, h)); }
+            using (var g = Gfx.Open(b)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.DrawImage(src, new Rectangle(0, 0, w, h)); }
             return b;
         }
         readonly Dictionary<Pack, Bitmap> coverSmall = new Dictionary<Pack, Bitmap>();
@@ -8185,7 +9127,7 @@ namespace JackboxPartyLauncher
             {
                 using (var scaled = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
                 {
-                    using (var sg = Graphics.FromImage(scaled))
+                    using (var sg = Gfx.Open(scaled))
                     {
                         sg.InterpolationMode = InterpolationMode.HighQualityBicubic;
                         sg.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -8200,7 +9142,7 @@ namespace JackboxPartyLauncher
                             sg.DrawImage(src, new Rectangle(0, 0, w, h), sr.X, sr.Y, sr.Width, sr.Height, GraphicsUnit.Pixel, ia);
                         }
                     }
-                    using (var g = Graphics.FromImage(bmp))
+                    using (var g = Gfx.Open(bmp))
                     using (var tb = new TextureBrush(scaled, WrapMode.Clamp))
                     {
                         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -8233,7 +9175,7 @@ namespace JackboxPartyLauncher
         }
 
         // splits text into at most two lines that fit, shortening the second one if needed
-        static List<string> WrapTwo(Graphics g, TF tf, string s, float maxW)
+        static List<string> WrapTwo(Gfx g, TF tf, string s, float maxW)
         {
             var res = new List<string>();
             if (Draw.W(g, tf, s) <= maxW) { res.Add(s); return res; }
@@ -8251,7 +9193,7 @@ namespace JackboxPartyLauncher
             return res;
         }
 
-        void DrawGameTile(Graphics g, Item it, RectangleF r, float a)
+        void DrawGameTile(Gfx g, Item it, RectangleF r, float a)
         {
             var img = GameTileImage(it);
             if (img == null && leavingNow) return;
@@ -8259,7 +9201,7 @@ namespace JackboxPartyLauncher
             {
                 var col = GenreColor(it.G.Genre);
                 using (var path = Draw.RR(r, 12))
-                using (var lg = new LinearGradientBrush(new RectangleF(r.X - 1, r.Y, r.Width + 2, r.Height), C.A(C.Lerp(col, C.Panel, 0.55f), a), C.A(C.Panel, a), LinearGradientMode.Horizontal) { WrapMode = WrapMode.TileFlipXY }) g.FillPath(lg, path);
+                using (var lg = Gfx.Lin(new RectangleF(r.X - 1, r.Y, r.Width + 2, r.Height), C.A(C.Lerp(col, C.Panel, 0.55f), a), C.A(C.Panel, a), LinearGradientMode.Horizontal)) g.FillPath(lg, path);
                 return;
             }
             float baseW = tgtW, baseH = tgtW * 215f / 460f;
@@ -8269,7 +9211,7 @@ namespace JackboxPartyLauncher
             if (a >= 0.998f) g.DrawImage(img, r);
             else using (var ia = new ImageAttributes())
             {
-                ia.SetColorMatrix(new ColorMatrix { Matrix33 = a });
+                Gfx.SetAlpha(ia, a);
                 var pts = new[] { new PointF(r.X, r.Y), new PointF(r.Right, r.Y), new PointF(r.X, r.Bottom) };
                 g.DrawImage(img, pts, new RectangleF(0, 0, img.Width, img.Height), GraphicsUnit.Pixel, ia);
             }
@@ -8290,13 +9232,13 @@ namespace JackboxPartyLauncher
             bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
             using (var scaled = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
             {
-                using (var sg = Graphics.FromImage(scaled))
+                using (var sg = Gfx.Open(scaled))
                 {
                     sg.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     sg.PixelOffsetMode = PixelOffsetMode.HighQuality;
                     sg.DrawImage(CoverSmall(p), new Rectangle(0, 0, w, h));
                 }
-                using (var g = Graphics.FromImage(bmp))
+                using (var g = Gfx.Open(bmp))
                 using (var tb = new TextureBrush(scaled, WrapMode.Clamp))
                 {
                     g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -8316,7 +9258,7 @@ namespace JackboxPartyLauncher
             return bmp;
         }
 
-        void DrawTile(Graphics g, Pack p, RectangleF r, float a)
+        void DrawTile(Gfx g, Pack p, RectangleF r, float a)
         {
             var img = TileImage(p);
             if (img == null) return; // a leaving tile with no picture at hand: it is gone a moment early
@@ -8327,88 +9269,11 @@ namespace JackboxPartyLauncher
             if (a >= 0.998f) g.DrawImage(img, r);
             else using (var ia = new ImageAttributes())
             {
-                ia.SetColorMatrix(new ColorMatrix { Matrix33 = a });
+                Gfx.SetAlpha(ia, a);
                 var pts = new[] { new PointF(r.X, r.Y), new PointF(r.Right, r.Y), new PointF(r.X, r.Bottom) };
                 g.DrawImage(img, pts, new RectangleF(0, 0, img.Width, img.Height), GraphicsUnit.Pixel, ia);
             }
             g.InterpolationMode = im;
-        }
-
-        // ---- 3D: a tile turns toward the pointer. GDI+ cannot draw perspective directly, so the picture
-        // is drawn as thin vertical slices, each placed on the turned rectangle.
-        static PointF[] TiltQuad(RectangleF r, float tx, float ty)
-        {
-            float cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
-            double ay = tx * 0.22, ax = -ty * 0.18, d = 3.2 * r.Width; // about 12 and 10 degrees at most
-            var pts = new PointF[4];
-            float[,] c = { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } }; // TL, TR, BL, BR
-            for (int i = 0; i < 4; i++)
-            {
-                double x = c[i, 0] * r.Width / 2, y = c[i, 1] * r.Height / 2, z = 0;
-                double x1 = x * Math.Cos(ay) + z * Math.Sin(ay), z1 = -x * Math.Sin(ay) + z * Math.Cos(ay);
-                double y2 = y * Math.Cos(ax) - z1 * Math.Sin(ax), z2 = y * Math.Sin(ax) + z1 * Math.Cos(ax);
-                double k = d / (d + z2);
-                pts[i] = new PointF((float)(cx + x1 * k), (float)(cy + y2 * k));
-            }
-            return pts;
-        }
-
-        static PointF LerpP(PointF a, PointF b, float t) { return new PointF(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t); }
-
-        void DrawTilted(Graphics g, Bitmap img, RectangleF r, float tx, float ty, float a, float glare)
-        {
-            var q = TiltQuad(r, tx, ty);
-            const int N = 16;
-            var im = g.InterpolationMode; var pom = g.PixelOffsetMode;
-            g.InterpolationMode = InterpolationMode.Bilinear;
-            g.PixelOffsetMode = PixelOffsetMode.Half;
-            using (var ia = new ImageAttributes())
-            {
-                ia.SetColorMatrix(new ColorMatrix { Matrix33 = a });
-                ia.SetWrapMode(WrapMode.TileFlipXY);
-                for (int i = 0; i < N; i++)
-                {
-                    float u0 = (float)i / N, u1 = Math.Min(1f, (i + 1.35f) / N); // slices overlap a little: no seams
-                    var ul = LerpP(q[0], q[1], u0); var ur = LerpP(q[0], q[1], u1); var ll = LerpP(q[2], q[3], u0);
-                    g.DrawImage(img, new[] { ul, ur, ll }, new RectangleF(u0 * img.Width, 0, (u1 - u0) * img.Width, img.Height), GraphicsUnit.Pixel, ia);
-                }
-            }
-            g.InterpolationMode = im; g.PixelOffsetMode = pom;
-            if (glare > 0.01f)
-            {
-                // a soft light spot that follows the pointer
-                float gx = r.X + r.Width * (0.5f + tx * 0.45f), gy = r.Y + r.Height * (0.5f + ty * 0.45f), gr = r.Width * 0.55f;
-                using (var clip = new GraphicsPath())
-                {
-                    clip.AddPolygon(new[] { q[0], q[1], q[3], q[2] });
-                    var st = g.Save();
-                    g.SetClip(clip, CombineMode.Intersect);
-                    using (var spot = new GraphicsPath())
-                    {
-                        spot.AddEllipse(gx - gr, gy - gr * 0.7f, gr * 2, gr * 1.4f);
-                        using (var pb = new PathGradientBrush(spot) { CenterColor = Color.FromArgb((int)(70 * glare * a), 255, 255, 255), SurroundColors = new[] { Color.FromArgb(0, 255, 255, 255) } })
-                            g.FillPath(pb, spot);
-                    }
-                    g.Restore(st);
-                }
-            }
-        }
-
-        // rounded glow under a turned tile: fill the quad shrunk by the radius, then stroke it with round joins
-        static void FillRoundQuad(Graphics g, PointF[] q, float rad, Color col)
-        {
-            float cx = (q[0].X + q[1].X + q[2].X + q[3].X) / 4, cy = (q[0].Y + q[1].Y + q[2].Y + q[3].Y) / 4;
-            var inner = new PointF[4];
-            int[] order = { 0, 1, 3, 2 };
-            for (int i = 0; i < 4; i++)
-            {
-                var p = q[order[i]];
-                float dx = p.X - cx, dy = p.Y - cy, len = (float)Math.Sqrt(dx * dx + dy * dy);
-                float k = len > rad * 1.5f ? (len - rad * 1.41f) / len : 0.2f;
-                inner[i] = new PointF(cx + dx * k, cy + dy * k);
-            }
-            using (var b = new SolidBrush(col)) g.FillPolygon(b, inner);
-            using (var pen = new Pen(col, rad * 2) { LineJoin = LineJoin.Round }) g.DrawPolygon(pen, inner);
         }
 
         // ---- particles: confetti for a surprise pick, little hearts for a new favorite
@@ -8455,7 +9320,7 @@ namespace JackboxPartyLauncher
             return true;
         }
 
-        void DrawParticles(Graphics g)
+        void DrawParticles(Gfx g)
         {
             foreach (var p in parts)
             {
@@ -8472,7 +9337,7 @@ namespace JackboxPartyLauncher
         // the pack page cover, made once at its exact size on screen with smooth scaling (stretching the
         // picture as a pattern looked blocky when blown up, like 2.25 times at 1440p full screen)
         readonly Dictionary<string, Bitmap> bigCovers = new Dictionary<string, Bitmap>();
-        void DrawCover(Graphics g, Pack p, RectangleF r, float rad)
+        void DrawCover(Gfx g, Pack p, RectangleF r, float rad)
         {
             int w = (int)Math.Round(r.Width * scale), h = (int)Math.Round(r.Height * scale);
             if (Math.Abs(r.Width - CoverR.Width) < 0.5f && Math.Abs(r.Height - CoverR.Height) < 0.5f && p.Cover != null)
@@ -8485,12 +9350,12 @@ namespace JackboxPartyLauncher
                     bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
                     using (var scaled = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
                     {
-                        using (var sg = Graphics.FromImage(scaled))
+                        using (var sg = Gfx.Open(scaled))
                         {
                             sg.InterpolationMode = InterpolationMode.HighQualityBicubic; sg.PixelOffsetMode = PixelOffsetMode.HighQuality;
                             using (var ia = new ImageAttributes()) { ia.SetWrapMode(WrapMode.TileFlipXY); sg.DrawImage(p.Cover, new Rectangle(0, 0, w, h), 0, 0, p.Cover.Width, p.Cover.Height, GraphicsUnit.Pixel, ia); }
                         }
-                        using (var bg = Graphics.FromImage(bmp))
+                        using (var bg = Gfx.Open(bmp))
                         using (var tb = new TextureBrush(scaled, WrapMode.Clamp))
                         using (var path = Draw.RR(new RectangleF(0, 0, w, h), rad * scale))
                         { bg.SmoothingMode = SmoothingMode.AntiAlias; bg.FillPath(tb, path); }
@@ -8507,7 +9372,7 @@ namespace JackboxPartyLauncher
             using (var path = Draw.RR(r, rad)) g.FillPath(b, path);
         }
 
-        void Badge(Graphics g, string text, float cx, float cy, float a)
+        void Badge(Gfx g, string text, float cx, float cy, float a)
         {
             float w = Draw.W(g, fBadge, text);
             var r = new RectangleF(cx - w / 2 - 11, cy - 12, w + 22, 24);
@@ -8515,7 +9380,7 @@ namespace JackboxPartyLauncher
             Draw.Center(g, fBadge, text, C.A(Color.White, a), r);
         }
 
-        void DrawDetail(Graphics g, float te)
+        void DrawDetail(Gfx g, float te)
         {
             var p = packs[sel];
             float ca = Draw.Clamp01((t - 0.42f) / 0.58f);
@@ -8564,9 +9429,29 @@ namespace JackboxPartyLauncher
             float listY = 150 + RDY + descH + 14;
             bool solo = IsStandalone(p);
             if (solo) DrawSoloInfo(g, p.Games[0], x, listY, ce);
-            if (!solo) Draw.Txt(g, fLabel, p.Games.Length == 0 ? "GAMES IN THIS PACK" : p.Games.Length == 1 ? "1 GAME IN THIS PACK" : p.Games.Length + " GAMES IN THIS PACK", C.A(C.Yellow, ce), x, listY);
- if (players > 0 && p.Games.Length > 0 && !solo)
-                Draw.Right(g, fCaption2, FitCount(p) + " of " + p.Games.Length + " fit " + players + (players == 1 ? " player" : " players"), C.A(C.Muted, ce), x + RightW, listY + 1);
+            int nHid = solo ? 0 : HiddenCount(p);
+            int nShown = showHiddenRows ? p.Games.Length : p.Games.Length - nHid;
+            if (!solo) Draw.Txt(g, fLabel, nShown == 0 ? "GAMES IN THIS PACK" : nShown == 1 ? "1 GAME IN THIS PACK" : nShown + " GAMES IN THIS PACK", C.A(C.Yellow, ce), x, listY);
+            float fitRight = x + RightW;
+            hidToggleR = RectangleF.Empty;
+            if (nHid > 0)
+            {
+                // the way back to hidden games: shows them on this page (faded, marked Hidden) or tucks them away again
+                string ht = (showHiddenRows ? "HIDE " : "SHOW ") + nHid + " HIDDEN";
+                float tw2 = Draw.W(g, fBadge, ht) + 18;
+                var tr = new RectangleF(x + RightW - tw2, listY - 3, tw2, 20);
+                hidToggleR = new RectangleF(RightX + RightW - tw2, tr.Y, tw2, tr.Height);
+                bool on = overHidToggle || detailFocus == "hid";
+                using (var tp = Draw.RR(tr, 10))
+                {
+                    using (var tb = new SolidBrush(C.A(on ? C.Yellow : Color.FromArgb(62, 54, 92), ce))) g.FillPath(tb, tp);
+                }
+                Draw.Center(g, fBadge, ht, C.A(on ? C.Ink : C.Soft, ce), new RectangleF(tr.X, tr.Y + 0.5f, tr.Width, tr.Height));
+                fitRight = tr.X - 12;
+            }
+            else if (detailFocus == "hid") detailFocus = null;
+            if (players > 0 && p.Games.Length > 0 && !solo)
+                Draw.Right(g, fCaption2, FitCount(p) + " of " + p.Games.Length + " fit " + players + (players == 1 ? " player" : " players"), C.A(C.Muted, ce), fitRight, listY + 1);
 
             string q = Search.Norm(query);
             const float chipH = 54, chipGap = 7;
@@ -8574,13 +9459,16 @@ namespace JackboxPartyLauncher
             chipRects.Clear(); chipHeartR.Clear();
             if (p.Games.Length == 0)
                 Draw.Txt(g, fSmall, "No game list was added for this pack.", C.A(C.Muted, ce), x, listY + 28);
+            int vrow = -1;
             for (int i = 0; i < (solo ? 0 : p.Games.Length); i++)
             {
-                float gp = Draw.EaseBack(Draw.Clamp01((t - 0.5f - i * 0.07f) / 0.36f));
-                if (gp <= 0) continue;
+                if (!RowShown(p, i)) { chipRects.Add(RectangleF.Empty); chipHeartR.Add(RectangleF.Empty); continue; } // hidden: not on the page
+                vrow++;
+                float gp = Draw.EaseBack(Draw.Clamp01((t - 0.5f - vrow * 0.07f) / 0.36f));
+                if (gp <= 0) { chipRects.Add(RectangleF.Empty); chipHeartR.Add(RectangleF.Empty); continue; }
                 float ga = Draw.Clamp01(gp);
                 var game = p.Games[i];
-                var r = new RectangleF(x + (1 - gp) * 40, listY + 24 + i * (chipH + chipGap), RightW, chipH);
+                var r = new RectangleF(x + (1 - gp) * 40, listY + 24 + vrow * (chipH + chipGap), RightW, chipH);
                 chipRects.Add(new RectangleF(RightX, r.Y, RightW, chipH));
                 chipHeartR.Add(new RectangleF(RightX + RightW - 38, r.Y + (chipH - 30) / 2, 30, 30));
                 float ch = i < chipHover.Length ? chipHover[i] : 0;
@@ -8589,6 +9477,8 @@ namespace JackboxPartyLauncher
                 bool picked = i == selGame;
                 bool hit = picked || (q.Length > 0 && game.Find.Contains(q));
                 if (!Fits(game) && !picked) ga *= 0.42f; // does not fit the chosen player count
+                bool hiddenRow = RowHidden(p, game);
+                if (hiddenRow && !picked && ch < 0.5f) ga *= 0.38f; // hidden from Games: faded here, still playable
                 using (var path = Draw.RR(r, 12))
                 {
                     using (var b = new SolidBrush(C.A(C.Lerp(hit ? C.Panel2 : C.Panel, Color.FromArgb(58, 46, 100), ch), ga))) g.FillPath(b, path);
@@ -8603,35 +9493,36 @@ namespace JackboxPartyLauncher
                     else using (var tp = Draw.RR(th, 8)) using (var tb = new SolidBrush(C.A(C.Lerp(col, C.Panel, 0.35f), ga))) g.FillPath(tb, tp);
                     var nb2 = new RectangleF(th.X + 3, th.Y + 3, 17, 17);
                     using (var np = Draw.RR(nb2, 5)) using (var nb = new SolidBrush(C.A(col, ga))) g.FillPath(nb, np);
-                    Draw.Center(g, fBadge, (i + 1).ToString(), C.A(col == C.Yellow ? C.Ink : Color.White, ga), new RectangleF(nb2.X, nb2.Y + 0.5f, nb2.Width, nb2.Height));
+                    Draw.Center(g, fBadge, (vrow + 1).ToString(), C.A(col == C.Yellow ? C.Ink : Color.White, ga), new RectangleF(nb2.X, nb2.Y + 0.5f, nb2.Width, nb2.Height));
                     txl = 90;
                 }
                 else
                 {
                     var num = new RectangleF(r.X + 10, r.Y + (chipH - 32) / 2, 32, 32);
                     using (var np = Draw.RR(num, 9)) using (var nb = new SolidBrush(C.A(col, ga))) g.FillPath(nb, np);
-                    Draw.Center(g, fNum, (i + 1).ToString(), C.A(col == C.Yellow ? C.Ink : Color.White, ga), num);
+                    Draw.Center(g, fNum, (vrow + 1).ToString(), C.A(col == C.Yellow ? C.Ink : Color.White, ga), num);
                 }
                 // right side: game info, which turns into a PLAY button on hover
                 // players and length on the top line; every category as a little colored pill on the second
                 string meta = game.PlayersText()
                               + (game.Minutes > 0 ? (game.PMax > 0 ? "  \u2022  " : "") + Game.Duration(game.Minutes) : "");
-                string rowPlayed = filter == 2 ? PlayedText(FavKey(p, game), false) : null; // on Recent: when and how long instead
-                if (rowPlayed != null) meta = rowPlayed;
+                // on Recent: the players stay, and when it was last played takes the length's place
+                long lastT = 0; string rowPlayed = filter == 2 && prefs.LastPlayed != null && prefs.LastPlayed.TryGetValue(FavKey(p, game), out lastT) ? AgoText(lastT) : null;
+                if (rowPlayed != null) meta = (game.PMax > 0 ? game.PlayersText() + "  \u2022  " : "") + rowPlayed;
                 float metaW = meta.Length > 0 ? Draw.W(g, fCaption2, meta) : 0;
                 float rightW = Math.Max(metaW, 96);
                 const float heartW = 34;
                 Draw.Fit(g, fChip, game.Name, C.A(hit ? C.Yellow : C.Text, ga), r.X + txl, r.Y + 7, r.Width - txl - 12 - rightW - 10 - heartW);
                 float pillsX = r.Right - 14 - heartW;
                 {
-                    var tags = game.Tags ?? new string[0];
+                    var tags = hiddenRow ? new[] { "Hidden" } : (game.Tags ?? new string[0]); // a hidden game says so instead of its categories
                     for (int ti = tags.Length - 1; ti >= 0; ti--)
                     {
                         string lbl = tags[ti].ToUpperInvariant();
                         float pw = Draw.W(g, fBadge, lbl) + 12;
                         if (pillsX - pw < r.X + txl + 110) break; // keep room for the description
                         var pr = new RectangleF(pillsX - pw, r.Y + 30, pw, 16);
-                        var pc = GenreColor(tags[ti]);
+                        var pc = hiddenRow ? Color.FromArgb(90, 82, 120) : GenreColor(tags[ti]);
                         using (var pp = Draw.RR(pr, 8)) using (var pb = new SolidBrush(C.A(pc, ga * 0.9f))) g.FillPath(pb, pp);
                         Draw.Center(g, fBadge, lbl, C.A(OnColor(pc), ga), new RectangleF(pr.X, pr.Y + 0.5f, pr.Width, pr.Height));
                         pillsX -= pw + 4;
@@ -8657,9 +9548,9 @@ namespace JackboxPartyLauncher
                         var bgc = C.Lerp(hit ? C.Panel2 : C.Panel, Color.FromArgb(58, 46, 100), ch);
                         const float fe = 14;
                         if (off > 0.5f)
-                            using (var lb = new LinearGradientBrush(new RectangleF(dx0 - 1, clipR.Y, fe + 2, clipR.Height), bgc, Color.FromArgb(0, bgc), LinearGradientMode.Horizontal) { WrapMode = WrapMode.TileFlipXY })
+                            using (var lb = Gfx.Lin(new RectangleF(dx0 - 1, clipR.Y, fe + 2, clipR.Height), bgc, Color.FromArgb(0, bgc), LinearGradientMode.Horizontal))
                                 g.FillRectangle(lb, dx0, clipR.Y, fe, clipR.Height);
-                        using (var rb = new LinearGradientBrush(new RectangleF(dx0 + avail - fe - 1, clipR.Y, fe + 2, clipR.Height), Color.FromArgb(0, bgc), bgc, LinearGradientMode.Horizontal) { WrapMode = WrapMode.TileFlipXY })
+                        using (var rb = Gfx.Lin(new RectangleF(dx0 + avail - fe - 1, clipR.Y, fe + 2, clipR.Height), Color.FromArgb(0, bgc), bgc, LinearGradientMode.Horizontal))
                             g.FillRectangle(rb, dx0 + avail - fe, clipR.Y, fe, clipR.Height);
                         g.Restore(st);
                         descDirty = clipR; Dirty(clipR); // asks for the next frame right here (the title does the same)
@@ -8732,7 +9623,7 @@ namespace JackboxPartyLauncher
                                 if (a >= 0.998f) g.DrawImage(spr, bd);
                                 else using (var ia = new ImageAttributes())
                                 {
-                                    ia.SetColorMatrix(new ColorMatrix { Matrix33 = a });
+                                    Gfx.SetAlpha(ia, a);
                                     g.DrawImage(spr, new[] { bd.Location, new PointF(bd.Right, bd.Y), new PointF(bd.X, bd.Bottom) }, new RectangleF(0, 0, spr.Width, spr.Height), GraphicsUnit.Pixel, ia);
                                 }
                             }
@@ -8800,12 +9691,23 @@ namespace JackboxPartyLauncher
                 if (te >= 0.999f) DrawCover(g, p, r, rad);
                 else
                 {
-                    DrawTile(g, p, r, 1); // during the flight, scale the prepared tile (much cheaper)
+                    // during the flight the picture is cut to the same rounded corners as its shadow and outline at every size
+                    // (scaling the prepared tile also scaled its corners, so the edges did not line up and then jumped at the end)
+                    if (p.Cover != null)
+                    {
+                        RoundedImage(g, p.Cover, r, rad, 1);
+                        if (!p.Installed) using (var op = Draw.RR(r, rad)) using (var ob = new SolidBrush(Color.FromArgb((int)(150 - 40 * te), 16, 10, 30))) g.FillPath(ob, op);
+                    }
+                    else DrawTile(g, p, r, 1);
                     // from a game tile: the game picture fades into the pack cover on the way
                     // (unless that game's picture is staying on as the cover)
                     bool keeps = heroItem >= 0 && heroItem < items.Length && items[heroItem].G != null && artCurKey == items[heroItem].G.Norm;
                     if (heroItem >= 0 && heroItem < items.Length && items[heroItem].G != null && te < 0.98f && !keeps)
-                        DrawGameTile(g, items[heroItem], r, 1 - Draw.EaseOut(te));
+                    {
+                        var flat = HasArt(items[heroItem].G) ? CoverArtFlat(items[heroItem].G.Norm) : null;
+                        if (flat != null) RoundedImage(g, flat, r, rad, 1 - Draw.EaseOut(te));
+                        else DrawGameTile(g, items[heroItem], r, 1 - Draw.EaseOut(te));
+                    }
                 }
                 // the picked or pointed-at game's own picture over the pack cover
                 if (artOldKey != null && artOldA > 0.01f) DrawCoverArt(g, artOldKey, r, rad, artOldA);
@@ -8820,10 +9722,54 @@ namespace JackboxPartyLauncher
         // ---- game picture as the pack page cover (crossfades as you point at or pick games)
         string artCurKey, artOldKey; float artCurA, artOldA;
         readonly Dictionary<string, Bitmap> coverArt = new Dictionary<string, Bitmap>();
+        readonly Dictionary<string, Bitmap> coverArtFlat = new Dictionary<string, Bitmap>(); // the same pictures without corners (for any size)
+        Bitmap CoverArtFlat(string key)
+        {
+            int w = Math.Max(1, (int)Math.Round(CoverR.Width * scale));
+            Bitmap b;
+            if (!coverArtFlat.TryGetValue(key + "|" + w, out b)) { DrawCoverArt(null, key, CoverR, 16, 0); coverArtFlat.TryGetValue(key + "|" + w, out b); }
+            return b;
+        }
+        // a picture filling a rounded rectangle exactly (smooth corners, any size, optional fade)
+        readonly Dictionary<Image, TextureBrush> roundBrushes = new Dictionary<Image, TextureBrush>();
+        void RoundedImage(Gfx g, Image img, RectangleF r, float rad, float a)
+        {
+            if (img == null || a <= 0.004f || r.Width < 1 || r.Height < 1) return;
+            TextureBrush tb = null; bool temp = false;
+            try
+            {
+                if (a >= 0.998f)
+                {
+                    if (!roundBrushes.TryGetValue(img, out tb))
+                    {
+                        if (roundBrushes.Count > 8) { foreach (var x in roundBrushes.Values) x.Dispose(); roundBrushes.Clear(); }
+                        roundBrushes[img] = tb = Gfx.Tex(img, WrapMode.TileFlipXY);
+                    }
+                }
+                else
+                {
+                    using (var ia = new ImageAttributes())
+                    {
+                        Gfx.SetAlpha(ia, a);
+                        ia.SetWrapMode(WrapMode.TileFlipXY);
+                        tb = Gfx.Tex(img, ia, a); temp = true;
+                    }
+                }
+                tb.ResetTransform();
+                tb.TranslateTransform(r.X, r.Y);
+                tb.ScaleTransform(r.Width / img.Width, r.Height / img.Height);
+                var im = g.InterpolationMode; var sm = g.SmoothingMode;
+                g.InterpolationMode = InterpolationMode.Bilinear; g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var path = Draw.RR(r, rad)) g.FillPath(tb, path);
+                g.InterpolationMode = im; g.SmoothingMode = sm;
+            }
+            catch (Exception ex) { Paths.Log(ex, "rounded image"); }
+            finally { if (temp && tb != null) tb.Dispose(); }
+        }
 
         RectangleF prevPackR, nextPackR; bool overPrevPack, overNextPack; float prevPackHover, nextPackHover;
         // a standalone game's page: its categories, players and length, and what players and critics think of it
-        void DrawSoloInfo(Graphics g, Game gm, float x, float y, float a)
+        void DrawSoloInfo(Gfx g, Game gm, float x, float y, float a)
         {
             float ga = Draw.Clamp01((t - 0.5f) / 0.4f) * a;
             if (ga < 0.01f) return;
@@ -8849,7 +9795,7 @@ namespace JackboxPartyLauncher
             if (lists > 0) Draw.Txt(g, fCaption2, "\u2605  On " + lists + " of " + GameInfo.CriticListCount + " critics\u2019 best-of lists", C.A(C.Yellow, ga), x, cy);
         }
 
-        void DrawPackFlip(Graphics g, float te)
+        void DrawPackFlip(Gfx g, float te)
         {
             prevPackR = nextPackR = RectangleF.Empty;
             int pv = NeighborPack(-1), nx = NeighborPack(1);
@@ -8864,7 +9810,7 @@ namespace JackboxPartyLauncher
             string pl = "\u2039  " + packs[pv].Short.ToUpperInvariant(), nl = packs[nx].Short.ToUpperInvariant() + "  \u203A";
             float pw = Draw.W(g, fLabel, pl) + 30, nw = Draw.W(g, fLabel, nl) + 30;
             const float h = 34;
-            float listBottom = chipRects.Count > 0 ? chipRects[chipRects.Count - 1].Bottom : 0;
+            float listBottom = 0; foreach (var cr0 in chipRects) if (!cr0.IsEmpty) listBottom = Math.Max(listBottom, cr0.Bottom);
             // always under PLAY on the left, lined up with its left edge
             float y = H - 82;
             prevPackR = hasPrev ? new RectangleF(PlayR.X + 2, y, pw, h) : RectangleF.Empty;
@@ -8891,7 +9837,7 @@ namespace JackboxPartyLauncher
 
         // small game pictures for the list, made once per size (rounded corners, cropped to fit)
         readonly Dictionary<string, Bitmap> thumbs = new Dictionary<string, Bitmap>();
-        void DrawThumb(Graphics g, string key, RectangleF r, float a)
+        void DrawThumb(Gfx g, string key, RectangleF r, float a)
         {
             int w = Math.Max(1, (int)Math.Round(r.Width * scale)), h = Math.Max(1, (int)Math.Round(r.Height * scale));
             string ck = key + "|" + w + "x" + h;
@@ -8903,7 +9849,7 @@ namespace JackboxPartyLauncher
                 bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
                 using (var scaled = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
                 {
-                    using (var sg = Graphics.FromImage(scaled))
+                    using (var sg = Gfx.Open(scaled))
                     {
                         sg.InterpolationMode = InterpolationMode.HighQualityBicubic; sg.PixelOffsetMode = PixelOffsetMode.HighQuality;
                         float sa = (float)src.Width / src.Height, da = (float)w / h;
@@ -8911,7 +9857,7 @@ namespace JackboxPartyLauncher
                                          : new RectangleF(0, (src.Height - src.Width / da) / 2, src.Width, src.Width / da);
                         using (var ia = new ImageAttributes()) { ia.SetWrapMode(WrapMode.TileFlipXY); sg.DrawImage(src, new Rectangle(0, 0, w, h), sr.X, sr.Y, sr.Width, sr.Height, GraphicsUnit.Pixel, ia); }
                     }
-                    using (var bg = Graphics.FromImage(bmp))
+                    using (var bg = Gfx.Open(bmp))
                     using (var tb = new TextureBrush(scaled, WrapMode.Clamp))
                     { bg.SmoothingMode = SmoothingMode.AntiAlias; using (var pth = Draw.RR(new RectangleF(0, 0, w, h), 8 * scale)) bg.FillPath(tb, pth); }
                 }
@@ -8948,7 +9894,7 @@ namespace JackboxPartyLauncher
             if (artOldKey != null) { Ease(ref artOldA, 0f, k * 1.3f, 0.004f); if (artOldA <= 0.004f) artOldKey = null; }
         }
 
-        void DrawCoverArt(Graphics g, string key, RectangleF r, float rad, float a)
+        void DrawCoverArt(Gfx g, string key, RectangleF r, float rad, float a)
         {
             Bitmap bmp;
             int w = Math.Max(1, (int)Math.Round(CoverR.Width * scale)), h = Math.Max(1, (int)Math.Round(CoverR.Height * scale));
@@ -8960,9 +9906,9 @@ namespace JackboxPartyLauncher
                 try
                 {
                     using (var src = Image.FromFile(path))
-                    using (var scaled = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
                     {
-                        using (var sg = Graphics.FromImage(scaled))
+                        var scaled = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+                        using (var sg = Gfx.Open(scaled))
                         {
                             sg.InterpolationMode = InterpolationMode.HighQualityBicubic;
                             sg.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -8972,35 +9918,44 @@ namespace JackboxPartyLauncher
                             sg.DrawImage(src, new Rectangle(0, 0, w, h), sr.X, sr.Y, sr.Width, sr.Height, GraphicsUnit.Pixel);
                         }
                         bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-                        using (var bg = Graphics.FromImage(bmp))
+                        using (var bg = Gfx.Open(bmp))
                         using (var tb = new TextureBrush(scaled, WrapMode.Clamp))
                         {
                             bg.SmoothingMode = SmoothingMode.AntiAlias;
                             using (var path2 = Draw.RR(new RectangleF(0, 0, w, h), 16 * scale)) bg.FillPath(tb, path2);
                         }
+                        if (coverArtFlat.Count > 40) { foreach (var b in coverArtFlat.Values) b.Dispose(); coverArtFlat.Clear(); foreach (var x in roundBrushes.Values) x.Dispose(); roundBrushes.Clear(); }
+                        coverArtFlat[ck] = scaled;
                     }
                     if (coverArt.Count > 40) { foreach (var b in coverArt.Values) b.Dispose(); coverArt.Clear(); }
                     coverArt[ck] = bmp;
                 }
                 catch (Exception ex) { Paths.Log(ex, "cover art"); gameArt.Remove(key); return; }
             }
+            if (g == null) return; // only getting it ready
             if (Math.Abs(bmp.Width - r.Width * scale) < 1.5f && Math.Abs(bmp.Height - r.Height * scale) < 1.5f) { Draw.ImageAt(g, bmp, r.X, r.Y, a); return; }
+            Bitmap flat2; if (coverArtFlat.TryGetValue(ck, out flat2)) { RoundedImage(g, flat2, r, rad, a); return; } // other sizes: corners that match
             var im = g.InterpolationMode;
             g.InterpolationMode = InterpolationMode.Bilinear;
             using (var ia = new ImageAttributes())
             {
-                ia.SetColorMatrix(new ColorMatrix { Matrix33 = a });
+                Gfx.SetAlpha(ia, a);
                 g.DrawImage(bmp, new[] { new PointF(r.X, r.Y), new PointF(r.Right, r.Y), new PointF(r.X, r.Bottom) }, new RectangleF(0, 0, bmp.Width, bmp.Height), GraphicsUnit.Pixel, ia);
             }
             g.InterpolationMode = im;
         }
 
-        void DropCoverArt() { foreach (var b in coverArt.Values) b.Dispose(); coverArt.Clear(); }
+        void DropCoverArt()
+        {
+            foreach (var b in coverArt.Values) b.Dispose(); coverArt.Clear();
+            foreach (var b in roundBrushes.Values) b.Dispose(); roundBrushes.Clear();
+            foreach (var b in coverArtFlat.Values) b.Dispose(); coverArtFlat.Clear();
+        }
 
         // ---------- input ----------
-        PointF Unscale(Point p) { return new PointF((p.X - offX) / scale, (p.Y - offY) / scale); }
+        PointF Unscale(Point p) { return new PointF((p.X / rf - offX) / scale, (p.Y / rf - offY) / scale); }
 
-        void ApplyView(Graphics g) { g.ResetTransform(); g.TranslateTransform(offX, offY); g.ScaleTransform(scale, scale); }
+        void ApplyView(Gfx g) { g.ResetTransform(); if (g.OnCard && rf != 1f) g.ScaleTransform(rf, rf); g.TranslateTransform(offX, offY); g.ScaleTransform(scale, scale); }
 
         // after the usable width changes (full screen on or off): bigger or smaller tiles, laid out again
         // the packs should all fit without scrolling: at full screen the wider tiles may need one more column
@@ -9076,17 +10031,6 @@ namespace JackboxPartyLauncher
             ShowToast(c == 0 ? "Automatic tile size" : c + " tiles across   •   " + (padNav ? "LB + click RS" : "Ctrl+0") + " for automatic");
         }
 
-        void FitPackCols()
-        {
-            return; // PickCols fits the packs already
-            while (Cols < 6)
-            {
-                int rows = (packs.Length + Cols - 1) / Cols;
-                if (rows * PitchFor(tgtW) - 14 <= GridBottom - GridY) break;
-                Cols++;
-                tgtW = (988f + 2 * EX - (Cols - 1) * GapX) / Cols;
-            }
-        }
 
         void RelayoutWidth()
         {
@@ -9120,6 +10064,7 @@ namespace JackboxPartyLauncher
             iconRects = null; toolCacheKey = null;
             RescaleCaches();
             RelayoutWidth();
+            fittedSize = ClientSize;
             if (shownAt >= 0 && !Detail) WarmTiles(250); // no stutter of tiles being remade during the first frames at the new size
             FullFor(800);
             Sfx.Play("swoosh");
@@ -9266,7 +10211,6 @@ namespace JackboxPartyLauncher
         {
             base.OnMouseMove(e);
             var pt = Unscale(e.Location);
-            mouseL = pt;
             if (settingsOpen && settingsTab == 1)
             {
                 bool gi = GamesInfoR.Contains(pt) || (gamesInfoHover && Draw.Grow(GamesInfoR, 1.6f).Contains(pt));
@@ -9339,6 +10283,7 @@ namespace JackboxPartyLauncher
             overPackMenu = Detail && packMenuR.Contains(pt);
             overPrevPack = Detail && t > 0.9f && prevPackR.Contains(pt); overNextPack = Detail && t > 0.9f && nextPackR.Contains(pt);
             overChip = -1; overChipHeart = -1;
+            { bool oh = Detail && t > 0.9f && !hidToggleR.IsEmpty && hidToggleR.Contains(pt); if (oh != overHidToggle) { overHidToggle = oh; FullFor(150); } }
             if (Detail && t > 0.99f)
                 for (int ci = 0; ci < chipRects.Count; ci++)
                     if (chipRects[ci].Contains(pt))
@@ -9348,7 +10293,7 @@ namespace JackboxPartyLauncher
                         break;
                     }
             if (overSearch) Cursor = Cursors.IBeam;
-            else Cursor = (hoverTile >= 0 || overFull || overSfx || (pt.Y < HeaderH && pt.X >= 16 && pt.X < 96) || overTool != null || overThumb || overCatChip != null || overPlay || overBack || overSteam || overMusic || overClose || overMin || overGear || overChip >= 0 || overChipHeart >= 0 || overFav || overPackMenu || overPrevPack || overNextPack) ? Cursors.Hand : Cursors.Default;
+            else Cursor = (hoverTile >= 0 || overFull || overSfx || (pt.Y < HeaderH && pt.X >= 16 && pt.X < 96) || overTool != null || overThumb || overCatChip != null || overPlay || overBack || overSteam || overMusic || overClose || overMin || overGear || overChip >= 0 || overChipHeart >= 0 || overFav || overPackMenu || overPrevPack || overNextPack || overHidToggle) ? Cursors.Hand : Cursors.Default;
         }
 
         protected override void OnMouseLeave(EventArgs e)
@@ -9501,7 +10446,8 @@ namespace JackboxPartyLauncher
             {
                 if (t < 0.9f) return;
                 var game = sel < packs.Length ? packs[sel].Games : new Game[0];
-                if (overChipHeart >= 0 && overChipHeart < game.Length) { var hm = Mid(chipHeartR[overChipHeart]); ToggleFav(FavKey(packs[sel], game[overChipHeart]), hm.X, hm.Y); if (filter == 1) UpdateFilter(); }
+                if (!hidToggleR.IsEmpty && hidToggleR.Contains(pt)) ToggleHiddenRows();
+                else if (overChipHeart >= 0 && overChipHeart < game.Length) { var hm = Mid(chipHeartR[overChipHeart]); ToggleFav(FavKey(packs[sel], game[overChipHeart]), hm.X, hm.Y); if (filter == 1) UpdateFilter(); }
                 else if (InCircle(FavR, pt)) { var fm = Mid(FavR); ToggleFav(FavKey(packs[sel], null), fm.X, fm.Y); detailFavPop = 1f; if (filter == 1) UpdateFilter(); }
                 else if (prevPackR.Contains(pt)) SwitchPack(-1);
                 else if (nextPackR.Contains(pt)) SwitchPack(1);
@@ -9697,15 +10643,25 @@ namespace JackboxPartyLauncher
                         // above the pack itself is its heart (top right)
                         if (k == Keys.Up && (selGame < 0 || ng == 0)) { detailFocus = "fav"; Sfx.Play("hover"); return true; }
                         if (ng == 0) return true;
-                        if (k == Keys.Down) selGame = selGame + 1 >= ng ? -1 : selGame + 1;
-                        else selGame--;
+                        if (k == Keys.Down)
+                        {
+                            int nd = NextRow(selGame, 1);
+                            if (nd >= ng) { if (!hidToggleR.IsEmpty) { detailFocus = "hid"; selGame = -1; } else selGame = -1; } // past the last: SHOW HIDDEN, or back to the pack
+                            else selGame = nd;
+                        }
+                        else selGame = NextRow(selGame, -1);
                         Sfx.Play("hover"); return true;
                     case Keys.Left:
                         if (selGame >= 0) selGame = -1; // from a game: back to the pack
                         else detailFocus = DetailLeft().Count > 1 ? DetailLeft()[1] : "back";
                         Sfx.Play("hover"); return true;
                     case Keys.Right:
-                        if (selGame < 0 && ng > 0) { selGame = 0; Sfx.Play("hover"); }
+                        if (selGame < 0 && ng > 0)
+                        {
+                            int f0 = NextRow(-1, 1);
+                            if (f0 < ng) selGame = f0; else if (!hidToggleR.IsEmpty) detailFocus = "hid";
+                            Sfx.Play("hover");
+                        }
                         return true;
                     case Keys.Escape:
                         // a game picked inside the pack: B first returns to the pack
@@ -9713,6 +10669,16 @@ namespace JackboxPartyLauncher
                         return false; // back to the grid
                 }
                 return false;
+            }
+            if (detailFocus == "hid")
+            {
+                switch (k)
+                {
+                    case Keys.Escape: detailFocus = null; Sfx.Play("hover"); return true;
+                    case Keys.Up: detailFocus = null; selGame = NextRow(packs[sel].Games.Length, -1); Sfx.Play("hover"); return true;
+                    case Keys.Enter: case Keys.Space: ToggleHiddenRows(); return true;
+                }
+                return true;
             }
             if (detailFocus == "fav")
             {
@@ -9744,7 +10710,7 @@ namespace JackboxPartyLauncher
             return false;
         }
 
-        void DrawDetailFocus(Graphics g)
+        void DrawDetailFocus(Gfx g)
         {
             if (!Detail || t < 0.9f || settingsOpen) return;
             if (detailFocus == null)
@@ -9762,14 +10728,7 @@ namespace JackboxPartyLauncher
                 default: return;
             }
             if (r.IsEmpty) { detailFocus = null; return; }
-            return; // the focused button lights up on its own (see backSel, favHover, packMenuHover, steamHover)
-            float pulse = 0.65f + 0.35f * (float)Math.Sin(clock.Elapsed.TotalSeconds * 6);
-            r.Inflate(detailFocus == "packmenu" || detailFocus == "steam" ? 8 : 5, detailFocus == "packmenu" || detailFocus == "steam" ? 4 : 5);
-            using (var pen = new Pen(C.A(C.Yellow, pulse), 3f))
-            {
-                if (detailFocus == "fav") g.DrawEllipse(pen, r);
-                else using (var path = Draw.RR(r, Math.Min(r.Height / 2, 16))) g.DrawPath(pen, path);
-            }
+            // the focused button lights up on its own (see backSel, favHover, packMenuHover, steamHover)
         }
 
         // the arrow disappears while the controller is in use and comes back when the mouse moves
@@ -9788,7 +10747,7 @@ namespace JackboxPartyLauncher
             ShowToast(Sfx.On ? "Sound effects on" : "Sound effects off");
         }
 
-        void DrawUiFocus(Graphics g)
+        void DrawUiFocus(Gfx g)
         {
             if (uiFocus == null || Detail || settingsOpen) return;
             bool sortItem = catOpen && uiFocus.Length == 2 && uiFocus[0] == 's';
@@ -9912,7 +10871,7 @@ namespace JackboxPartyLauncher
         void Open(int i) { Open(i, items[i].GI); }
         void Open(int i, int game)
         {
-            heroItem = i; sel = items[i].PI; selGame = game; detailFocus = null; openedFromGame = game >= 0;
+            heroItem = i; sel = items[i].PI; selGame = game; detailFocus = null; openedFromGame = game >= 0; showHiddenRows = false;
             // opening a game: its picture is the cover from the start (no flash of the pack cover)
             var og = game >= 0 && game < items[i].P.Games.Length ? items[i].P.Games[game] : null;
             artOldKey = null; artOldA = 0;
@@ -9965,7 +10924,7 @@ namespace JackboxPartyLauncher
             if (!Detail || t < 0.9f) return;
             int to = NeighborPack(dir);
             if (to < 0 || to == sel) return;
-            sel = to; selGame = -1; openedFromGame = false; detailFocus = null; descRow = -1;
+            sel = to; selGame = -1; openedFromGame = false; detailFocus = null; descRow = -1; showHiddenRows = false;
             artOldKey = null; artOldA = 0; artCurKey = null; artCurA = 0;
             overChip = overChipHeart = -1;
             for (int k = 0; k < chipHover.Length; k++) chipHover[k] = 0;
@@ -10079,6 +11038,7 @@ namespace JackboxPartyLauncher
             Paths.Trace("game closed, back to the launcher");
             launching = false;
             try { CountPlayTime(); } catch (Exception ex) { Paths.Log(ex, "play time"); }
+            PutIntrosBack();
             // back to the main grid
             tTarget = 0f; t = 0f; query = ""; searchFocused = false; UpdateFilter();
             foreach (var p in packs) p.Installed = File.Exists(ExePath(p));
@@ -10093,6 +11053,37 @@ namespace JackboxPartyLauncher
             safety.Tick += delegate { safety.Stop(); safety.Dispose(); if (appear < 1f) { appear = 1f; EndSeeThrough(); } };
             safety.Start();
             Invalidate();
+        }
+
+        // ---- skipping the Jackbox logo video: it is renamed while the pack runs, then named back
+        const string IntroFile = "developerintro.usm", IntroAside = ".boxguy-skip";
+        void MoveIntro(string dir)
+        {
+            try
+            {
+                string f = Path.Combine(Path.Combine(dir, "videos"), IntroFile);
+                if (!File.Exists(f) || File.Exists(f + IntroAside)) return;
+                File.Move(f, f + IntroAside);
+                if (prefs.MovedIntros == null) prefs.MovedIntros = new List<string>();
+                prefs.MovedIntros.Add(f); prefs.Save(); // saved first, so a crash still puts it back on the next start
+                Paths.Trace("logo video moved aside: " + f);
+            }
+            catch (Exception ex) { Paths.Log(ex, "skip logo"); }
+        }
+        void PutIntrosBack()
+        {
+            if (prefs.MovedIntros == null || prefs.MovedIntros.Count == 0) return;
+            foreach (var f in prefs.MovedIntros.ToList())
+            {
+                try
+                {
+                    if (File.Exists(f + IntroAside) && !File.Exists(f)) File.Move(f + IntroAside, f);
+                    if (File.Exists(f) || !File.Exists(f + IntroAside)) prefs.MovedIntros.Remove(f);
+                    Paths.Trace("logo video put back: " + f);
+                }
+                catch (Exception ex) { Paths.Log(ex, "put logo back"); } // the game may still hold it: tried again next time
+            }
+            prefs.Save();
         }
 
         // game == null opens the pack menu; otherwise the pack starts straight in that game
@@ -10111,6 +11102,7 @@ namespace JackboxPartyLauncher
             {
                 var dir = Path.GetDirectoryName(exe);
                 Directory.SetCurrentDirectory(dir);
+                if (prefs.SkipLogo) MoveIntro(dir);
                 if (p.Args != null && p.Args.StartsWith("steam:"))
                 {
                     // started through Steam (it passes the game's own launch setting)
@@ -10200,6 +11192,8 @@ namespace JackboxPartyLauncher
                     perfOn = !perfOn; perfFrom = clock.Elapsed.TotalMilliseconds; perfFrames = 0; perfMs = 0; perfFull = 0;
                     ShowToast(perfOn ? "Speed check on: writing to data\\startup.log" : "Speed check off");
                     return true;
+                case Keys.Control | Keys.Shift | Keys.G:
+                    SwitchCard(card == null, false); return true;
                 case Keys.F11:
                 case Keys.Alt | Keys.Enter:
                     SetFullscreen(!fullscreen); return true;
@@ -10282,8 +11276,8 @@ namespace JackboxPartyLauncher
                         int ng = packs[sel].Games.Length;
                         if (ng == 0) return true;
                         int before = selGame;
-                        if (keyData == Keys.Down) selGame = Math.Min(ng - 1, selGame + 1);
-                        else selGame = Math.Max(-1, selGame - 1);
+                        if (keyData == Keys.Down) { int nd = NextRow(selGame, 1); if (nd < ng) selGame = nd; }
+                        else selGame = NextRow(selGame, -1);
                         if (selGame != before) Sfx.Play("hover");
                         return true;
                     }
@@ -10334,22 +11328,22 @@ namespace JackboxPartyLauncher
         TextBox[] Visibles { get { return settingsTab == 2 ? new[] { tbGName, tbGDesc } : new[] { tbName, tbExe, tbSteam, tbDesc, tbGames }; } }
         TextBox[] AllBoxes { get { return new[] { tbName, tbExe, tbSteam, tbDesc, tbGames, tbGName, tbGDesc }; } }
 
-        static readonly RectangleF ModalR = new RectangleF(80, 58, 880, 524);
+        static readonly RectangleF ModalR = new RectangleF(80, 40, 880, 560);
         static float LX { get { return ModalR.X + 38; } }
         static float RX { get { return ModalR.X + 370; } }
         const float LW = 292, RWd = 472, RowH = 44, RowGap = 6;
-        static RectangleF ListR { get { return new RectangleF(LX, ModalR.Y + 124, LW, 164); } }
+        static RectangleF ListR { get { return new RectangleF(LX, ModalR.Y + 124, LW, 200); } }
         static RectangleF FName { get { return new RectangleF(RX, ModalR.Y + 122, RWd, 34); } }
         static RectangleF FExe { get { return new RectangleF(RX, ModalR.Y + 186, RWd - 110, 34); } }
         static RectangleF FSteam { get { return new RectangleF(RX, ModalR.Y + 250, RWd - 130, 34); } }
         static RectangleF FDesc { get { return new RectangleF(RX, ModalR.Y + 314, RWd, 48); } }
-        static RectangleF FGames { get { return new RectangleF(RX, ModalR.Y + 392, RWd, 52); } }
-        static RectangleF Thumb { get { return new RectangleF(LX, ModalR.Y + 342, 166, 76); } }
+        static RectangleF FGames { get { return new RectangleF(RX, ModalR.Y + 392, RWd, 88); } }
+        static RectangleF Thumb { get { return new RectangleF(LX, ModalR.Y + 378, 166, 76); } }
         static RectangleF JumpR { get { return new RectangleF(LX, ModalR.Bottom - 46, 160, 30); } }
         static RectangleF MotionR { get { return new RectangleF(LX + 168, ModalR.Bottom - 46, 148, 30); } }
-        static RectangleF SaveR { get { return new RectangleF(RX + RWd - 200, ModalR.Y + 472, 200, 34); } }
-        static RectangleF CancelR { get { return new RectangleF(RX, ModalR.Y + 472, 110, 34); } }
-        static RectangleF ResetR { get { return new RectangleF(RX + 120, ModalR.Y + 472, 160, 34); } }
+        static RectangleF SaveR { get { return new RectangleF(RX + RWd - 200, ModalR.Y + 508, 200, 34); } }
+        static RectangleF CancelR { get { return new RectangleF(RX, ModalR.Y + 508, 110, 34); } }
+        static RectangleF ResetR { get { return new RectangleF(RX + 120, ModalR.Y + 508, 160, 34); } }
 
         static int PackOrder(string shortName)
         {
@@ -10387,9 +11381,10 @@ namespace JackboxPartyLauncher
         {
             var l = new List<KeyValuePair<string, RectangleF>>();
             Action<string, RectangleF> add = (id, r) => l.Add(new KeyValuePair<string, RectangleF>(id, r));
-            add("close", new RectangleF(ModalR.Right - 52, ModalR.Y + 22, 32, 32));
-            add("tab:1", TabR(0)); add("tab:0", TabR(1));
+            add("close", new RectangleF(ModalR.Right - 56, ModalR.Y + 22, 32, 32));
+            add("tab:1", TabR(0)); add("tab:0", TabR(1)); add("tab:3", TabR(2));
             if (settingsTab == 1) { foreach (var kv in GeneralButtons()) l.Add(kv); return l; }
+            if (settingsTab == 3) { var dc = StatsDataR; float bw = (dc.Width - 32 - 16) / 3; add("g:backup", new RectangleF(dc.X + 16, dc.Bottom - 46, bw, 30)); add("g:restore", new RectangleF(dc.X + 16 + bw + 8, dc.Bottom - 46, bw, 30)); add("g:reset", new RectangleF(dc.X + 16 + 2 * (bw + 8), dc.Bottom - 46, bw, 30)); return l; }
             if (settingsTab == 2) { foreach (var kv in GameEditButtons()) if (!kv.Key.StartsWith("tab:")) l.Add(kv); return l; }
             add("browse", new RectangleF(RX + RWd - 100, FExe.Y, 100, 34));
             add("steam", new RectangleF(RX + RWd - 120, FSteam.Y, 120, 34));
@@ -10476,11 +11471,12 @@ namespace JackboxPartyLauncher
 
         void PlaceTextBox(TextBox tb, RectangleF r)
         {
-            float fs = 10.5f * scale / baseScale;
+            float ws = scale * rf, ox = offX * rf, oy = offY * rf; // the boxes are real windows: placed in window pixels
+            float fs = 10.5f * ws / baseScale;
             if (Math.Abs(tb.Font.Size - fs) > 0.05f) tb.Font = new Font("Segoe UI", fs, FontStyle.Regular, GraphicsUnit.Point);
-            int x = (int)(offX + (r.X + 12) * scale), w = (int)((r.Width - 24) * scale);
-            if (tb.Multiline) tb.Bounds = new Rectangle(x, (int)(offY + (r.Y + 7) * scale), w, (int)((r.Height - 14) * scale));
-            else tb.Bounds = new Rectangle(x, (int)(offY + r.Y * scale + (r.Height * scale - tb.PreferredHeight) / 2), w, tb.PreferredHeight);
+            int x = (int)(ox + (r.X + 12) * ws), w = (int)((r.Width - 24) * ws);
+            if (tb.Multiline) tb.Bounds = new Rectangle(x, (int)(oy + (r.Y + 7) * ws), w, (int)((r.Height - 14) * ws));
+            else tb.Bounds = new Rectangle(x, (int)(oy + r.Y * ws + (r.Height * ws - tb.PreferredHeight) / 2), w, tb.PreferredHeight);
         }
 
         void LayoutTextBoxes() { foreach (var kv in tbLayout) PlaceTextBox(kv.Key, kv.Value); }
@@ -10492,15 +11488,15 @@ namespace JackboxPartyLauncher
 
         static bool IsNaughty(Pack p) { return p.BuiltinKey == "N" || (p.Name ?? "").IndexOf("naughty", StringComparison.OrdinalIgnoreCase) >= 0; }
         int settingsTab = 1; // 0 the catalog, 1 general (opens on general), 2 editing one game
-        string SettingsTitle { get { return settingsTab == 0 ? "Library" : settingsTab == 2 ? "Edit Game" : "General"; } }
-        RectangleF TabR(int i) { float w = 118; float x = ModalR.Right - 52 - 14 - 2 * w - 8; return new RectangleF(x + i * (w + 8), ModalR.Y + 23, w, 30); }
+        string SettingsTitle { get { return settingsTab == 0 ? "Library" : settingsTab == 2 ? "Edit Game" : settingsTab == 3 ? "Play Stats" : "General"; } }
+        RectangleF TabR(int i) { float w = 108; float x = ModalR.Right - 56 - 14 - 3 * w - 16; return new RectangleF(x + i * (w + 8), ModalR.Y + 23, w, 30); }
         static float GLx { get { return ModalR.X + 30; } }
         static float GRx { get { return ModalR.X + 466; } }
         const float GColW = 384;
         static readonly int[] PlayerSteps = { 0, -1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16 };
 
         // one segment of a choice row (or a tab): yellow when chosen
-        void Seg(Graphics g, string id, RectangleF r, string label, bool on, float a)
+        void Seg(Gfx g, string id, RectangleF r, string label, bool on, float a)
         {
             float h; if (!btnHover.TryGetValue(id, out h)) btnHover[id] = h = 0;
             using (var p = Draw.RR(r, r.Height / 2))
@@ -10512,50 +11508,61 @@ namespace JackboxPartyLauncher
         }
         List<RectangleF> SegRow(float x, float y, float w, int n) { var l = new List<RectangleF>(); float gap = 6, sw = (w - gap * (n - 1)) / n; for (int i = 0; i < n; i++) l.Add(new RectangleF(x + i * (sw + gap), y, sw, 32)); return l; }
 
-        // where everything on the General page sits: four cards, two per column, both columns the same height
+        // where everything on the General page sits: four cards, two per column. Every row is a name on the left and
+        // its control on the right, all lined up, so the page reads as a list instead of a wall of buttons.
+        const float GenTitleH = 34, GenLabelW = 128;
+        const float GenPad = 6; // below the last row of a card
+        // every row on the page is the same height, and both columns hold 9 rows, so the two columns line up exactly
+        static float GenRowH(int card) { return (ModalR.Height - 92 - 24 - 12 - 2 * GenTitleH - 2 * GenPad) / 9f; }
+        static readonly int[] GenRows = { 5, 4, 4, 5 };
         static RectangleF CardR(int i)
         {
-            float cl = ModalR.X + 24, cr = ModalR.X + 446, cw = 410, y0 = ModalR.Y + 92;
+            float cl = ModalR.X + 24, cr = ModalR.X + 446, cw = 410, y0 = ModalR.Y + 92, bottom = ModalR.Bottom - 24;
+            float h0 = GenTitleH + GenRows[0] * GenRowH(0) + GenPad, h2 = GenTitleH + GenRows[2] * GenRowH(2) + GenPad;
             switch (i)
             {
-                case 0: return new RectangleF(cl, y0, cw, 252);              // startup
-                case 1: return new RectangleF(cl, y0 + 264, cw, 144);        // library
-                case 2: return new RectangleF(cr, y0, cw, 198);              // sound
-                default: return new RectangleF(cr, y0 + 210, cw, 198);      // controls and fun
+                case 0: return new RectangleF(cl, y0, cw, h0);                              // startup
+                case 1: return new RectangleF(cl, y0 + h0 + 12, cw, bottom - (y0 + h0 + 12)); // your games
+                case 2: return new RectangleF(cr, y0, cw, h2);                              // sound
+                default: return new RectangleF(cr, y0 + h2 + 12, cw, bottom - (y0 + h2 + 12)); // controller and extras
             }
         }
-        static float CardRow(int card, int i) { return CardR(card).Y + 32 + i * 54; }   // caption line of a row
+        static float CardRow(int card, int i) { return CardR(card).Y + GenTitleH + i * GenRowH(card); }   // top of a row
+        // the control part of a row (right of the name), 30 tall, centered in the row
         static RectangleF CardCtl(int card, int i, float x0 = 0, float w = -1)
         {
-            var c = CardR(card); float cx = c.X + 16 + x0;
-            return new RectangleF(cx, CardRow(card, i) + 18, w < 0 ? c.Width - 32 - x0 : w, 30);
+            var c = CardR(card); float cx = c.X + 16 + GenLabelW + x0;
+            return new RectangleF(cx, CardRow(card, i) + (GenRowH(card) - 30) / 2, w < 0 ? c.Right - 16 - cx : w, 30);
         }
+        // a whole row that turns something on or off (click anywhere on it)
+        static RectangleF ToggleRowR(int card, int i) { var c = CardR(card); return new RectangleF(c.X + 6, CardRow(card, i) + 2, c.Width - 12, GenRowH(card) - 4); }
+
         List<KeyValuePair<string, RectangleF>> GeneralButtons()
         {
             var l = new List<KeyValuePair<string, RectangleF>>();
             Action<string, RectangleF> add = (id, r) => l.Add(new KeyValuePair<string, RectangleF>(id, r));
             Action<string, int, int, int> segs = (id, card, row, n) =>
             {
-                var c = CardCtl(card, row); var rr = SegRow(c.X, c.Y, c.Width, n);
-                for (int i = 0; i < n; i++) { var r = rr[i]; r.Height = 30; add(id + i, r); }
+                var c = CardCtl(card, row); float gap = 5, sw = (c.Width - gap * (n - 1)) / n;
+                for (int i = 0; i < n; i++) add(id + i, new RectangleF(c.X + i * (sw + gap), c.Y, sw, 30));
             };
             // startup
             segs("g:scr:", 0, 0, 3);
             segs("g:view:", 0, 1, 3);
             segs("g:filt:", 0, 2, 4);
-            add("g:pl:-", CardCtl(0, 3, 0, 30)); add("g:pl:+", CardCtl(0, 3, 158, 30));
-            { var c = CardCtl(0, 3); add("g:splash", new RectangleF(c.Right - 160, c.Y, 160, 30)); }
-            // library
-            { var cr = CardR(1); add("g:recs", new RectangleF(cr.Right - 16 - 196, cr.Y + 10, 196, 28)); }
-            { var c = CardCtl(1, 0); add("g:folder", new RectangleF(c.Right - 176, c.Y, 100, 30)); add("g:folder0", new RectangleF(c.Right - 70, c.Y, 70, 30)); }
+            { var c = CardCtl(0, 3); add("g:pl:-", new RectangleF(c.X, c.Y, 30, 30)); add("g:pl:+", new RectangleF(c.Right - 30, c.Y, 30, 30)); }
+            // your games
+            { var c = CardCtl(1, 0); add("g:folder", new RectangleF(c.Right - 72 - 8 - 92, c.Y, 92, 30)); add("g:folder0", new RectangleF(c.Right - 72, c.Y, 72, 30)); }
             segs("g:miss:", 1, 1, 2);
             // sound
             add("g:sfx", CardCtl(2, 0)); add("g:mus", CardCtl(2, 1));
-            { var c = CardCtl(2, 2); add("g:music", new RectangleF(c.Right - 176, c.Y, 100, 30)); add("g:music0", new RectangleF(c.Right - 70, c.Y, 70, 30)); }
-            // controls and fun
+            add("g:musicon", ToggleRowR(2, 2));
+            { var c = CardCtl(2, 3); add("g:music", new RectangleF(c.Right - 72 - 8 - 92, c.Y, 92, 30)); add("g:music0", new RectangleF(c.Right - 72, c.Y, 72, 30)); }
+            // controller, then on/off rows
             segs("g:pad:", 3, 0, 3);
-            { var c = CardCtl(3, 1); float hw = (c.Width - 8) / 2; add("jump", new RectangleF(c.X, c.Y, hw, 30)); add("motion", new RectangleF(c.X + hw + 8, c.Y, hw, 30)); }
-            { var c = CardCtl(3, 2); float hw = (c.Width - 8) / 2; add("g:fam", new RectangleF(c.X, c.Y, hw, 30)); add("g:reset", new RectangleF(c.X + hw + 8, c.Y, hw, 30)); }
+            add("g:splash", ToggleRowR(0, 4));
+            add("g:logo", ToggleRowR(1, 2)); add("g:recs", ToggleRowR(1, 3));
+            add("motion", ToggleRowR(3, 1)); add("jump", ToggleRowR(3, 2)); add("g:fam", ToggleRowR(3, 3)); add("g:gpu", ToggleRowR(3, 4));
             return l;
         }
 
@@ -10596,7 +11603,7 @@ namespace JackboxPartyLauncher
                     if (show) foreach (var tb in Visibles) tb.Visible = true;
                     editGame = null;
                     controlsShown = show;
-                    FullFor(400); Invalidate(); // hidden Windows boxes leave their old pixels behind until the whole window repaints
+                    RepaintAll(); // hidden Windows boxes leave their old pixels behind until the whole window repaints
                     if (show) FocusQuiet(tbName); else { ActiveControl = null; Focus(); }
                     setFocus = padNav ? "tab:" + t0 : null;
                 }
@@ -10606,6 +11613,18 @@ namespace JackboxPartyLauncher
             if (id == "g:sfx" || id == "g:mus") return true;
             if (id == "jump") { ToggleJump(); return true; }
             if (id == "motion") { ToggleMotion(); return true; }
+            if (id == "g:text")
+            {
+                prefs.TextSize = (prefs.TextSize + 1) % 3; prefs.Save(); Sfx.Play("click");
+                MakeFonts(prefs.TextSize); Draw.ClearTextCache(); DropTileImages(); toolCacheKey = null; iconRects = null; panelSnapStale = true; RelayoutWidth(); FullFor(500);
+                Msg(prefs.TextSize == 0 ? "Text is back to its normal size." : "Captions and descriptions are " + (prefs.TextSize == 2 ? "much " : "") + "bigger now.", true);
+                return true;
+            }
+            if (id == "g:musicon") { musicOn = !musicOn; prefs.MusicOff = !musicOn; prefs.Save(); Sfx.Play("click"); Msg(musicOn ? "Music on." : "Music off. The sound effects stay on.", true); return true; }
+            if (id == "g:gpu") { SwitchCard(card == null, true); Sfx.Play("click"); return true; }
+            if (id == "g:logo") { prefs.SkipLogo = !prefs.SkipLogo; prefs.Save(); Sfx.Play("click"); Msg(prefs.SkipLogo ? "Game intro skipped: the Jackbox logo video does not play when a pack starts." : "The game intro (Jackbox logo video) plays again.", true); return true; }
+            if (id == "g:backup") { BackUp(); return true; }
+            if (id == "g:restore") { Restore(); return true; }
             if (id == "g:recs") { prefs.Recs = !prefs.Recs; prefs.Save(); Sfx.Play("click"); if (gamesView) UpdateFilter(); Msg(!prefs.Recs ? "The Good for tonight row is hidden." : "Good for tonight now shows at the top of Games.", true); return true; }
             if (id == "g:splash") { prefs.SkipSplash = !prefs.SkipSplash; prefs.Save(); Sfx.Play("click"); Msg(prefs.SkipSplash ? "The splash art is skipped from the next start." : "The splash art plays from the next start.", true); return true; }
             Sfx.Play("click");
@@ -10636,16 +11655,246 @@ namespace JackboxPartyLauncher
                     Msg(prefs.FamilyFriendly ? "Family friendly on: the Naughty Pack is hidden." : "Family friendly off: the Naughty Pack is back.", true); break;
                 case "reset":
                     // a second press within a few seconds is needed, so it is never wiped by accident
-                    if (clock.Elapsed.TotalMilliseconds - resetAsk > 4000) { resetAsk = clock.Elapsed.TotalMilliseconds; Msg("Press RESET again to clear Recent, play counts and play time.", false); break; }
+                    if (resetAsk <= 0 || clock.Elapsed.TotalMilliseconds - resetAsk > 4000) { resetAsk = clock.Elapsed.TotalMilliseconds; Msg("Press RESET again to clear Recent, play counts and play time.", false); break; }
                     resetAsk = 0;
-                    prefs.Recent.Clear(); if (prefs.Plays != null) prefs.Plays.Clear(); if (prefs.LastPlayed != null) prefs.LastPlayed.Clear(); if (prefs.PlaySeconds != null) prefs.PlaySeconds.Clear();
+                    prefs.Recent.Clear(); if (prefs.Plays != null) prefs.Plays.Clear(); if (prefs.LastPlayed != null) prefs.LastPlayed.Clear(); if (prefs.PlaySeconds != null) prefs.PlaySeconds.Clear(); if (prefs.Sessions != null) prefs.Sessions.Clear();
                     prefs.Save(); UpdateFilter(); Msg("Play history cleared.", true); break;
             }
             prefs.Save();
             return true;
         }
 
-        void DrawGeneral(Graphics g, float a)
+        // ---- Play Stats: what has been played, how much, and what is waiting to be tried (all from this PC's history)
+        static RectangleF StatsDataR { get { var M = ModalR; return new RectangleF(M.Right - 24 - 344, M.Bottom - 24 - 116, 344, 116); } }
+        void DrawStats(Gfx g, float a)
+        {
+            var M = ModalR;
+            Action<RectangleF, string> card = (r, title) =>
+            {
+                using (var p = Draw.RR(r, 14))
+                {
+                    using (var b = new SolidBrush(C.A(Color.FromArgb(36, 27, 68), a))) g.FillPath(b, p);
+                    using (var pen = new Pen(C.A(Color.FromArgb(58, 48, 98), a), 1.2f)) g.DrawPath(pen, p);
+                }
+                Draw.Txt(g, fLabel, title, C.A(C.Yellow, a), r.X + 16, r.Y + 10);
+            };
+            Action<RectangleF, Color, float> bar = (r, col, al) =>
+            {
+                if (r.Width < 1) return;
+                using (var p = Draw.RR(r, Math.Min(r.Height / 2, 4))) using (var b = new SolidBrush(C.A(col, a * al))) g.FillPath(b, p);
+            };
+            var plays = prefs.Plays ?? new Dictionary<string, int>();
+            var secsD = prefs.PlaySeconds ?? new Dictionary<string, int>();
+            var lastD = prefs.LastPlayed ?? new Dictionary<string, long>();
+            var sess = prefs.Sessions ?? new List<PlaySession>();
+            Func<string, string> shortName = n => n != null && n.StartsWith("The Jackbox ", StringComparison.OrdinalIgnoreCase) && n.Length > 16 ? n.Substring(12) : n; // its pack line says the rest
+            Func<int, string> hm = t => t < 60 ? "under 1m" : t < 3600 ? (t / 60) + "m" : (t / 3600) + "h " + (t % 3600 / 60) + "m";
+            // every game this launcher knows, by its history key
+            var rows = new List<Tuple<string, string, int, int, long, Game>>(); // name, pack, plays, seconds, last, game
+            int totalSecs = 0, started = 0, tried = 0;
+            var never = new List<Tuple<string, string, int>>();
+            foreach (var p in packs)
+            {
+                int ps; if (secsD.TryGetValue(FavKey(p, null), out ps)) totalSecs += ps;
+                foreach (var gm in p.Games)
+                {
+                    string k = FavKey(p, gm); int n, sc; long lt;
+                    plays.TryGetValue(k, out n); secsD.TryGetValue(k, out sc); lastD.TryGetValue(k, out lt);
+                    if (IsStandalone(p)) { int pn; if (plays.TryGetValue(FavKey(p, null), out pn)) n += pn; if (sc == 0) secsD.TryGetValue(FavKey(p, null), out sc); }
+                    if (n > 0) { tried++; rows.Add(Tuple.Create(gm.Name, p.Short, n, sc, lt, gm)); }
+                    else if (p.Installed && !(prefs.FamilyFriendly && IsNaughty(p)) && !RowHidden(p, gm))
+                    {
+                        int rank = GameInfo.PlayerRank(gm.Norm);
+                        never.Add(Tuple.Create(gm.Name, p.Short, rank > 0 ? rank : 999));
+                    }
+                }
+            }
+            foreach (var v in plays.Values) started += v;
+            int longest = 0; var days = new HashSet<DateTime>();
+            foreach (var se in sess) { longest = Math.Max(longest, se.S); days.Add(new DateTime(se.T, DateTimeKind.Utc).ToLocalTime().Date); }
+
+            // ---- overview: five big numbers
+            var ov = new RectangleF(M.X + 24, M.Y + 92, M.Width - 48, 96);
+            card(ov, "OVERVIEW");
+            string[] big = { totalSecs < 60 ? "0m" : totalSecs >= 36000 ? (totalSecs / 3600) + "h" : hm(totalSecs), started.ToString(), tried.ToString(), sess.Count == 0 ? "0m" : hm(longest), days.Count.ToString() };
+            string[] lbl = { "time played", "games started", "different games played", "longest session", days.Count == 1 ? "day with games" : "days with games" };
+            float cw = (ov.Width - 32) / 5;
+            for (int i = 0; i < 5; i++)
+            {
+                // five equal columns, each number and its label centered in its own
+                var col = new RectangleF(ov.X + 16 + i * cw, ov.Y, cw, ov.Height);
+                Draw.Txt(g, fDetailTitle, big[i], C.A(Color.White, a), col.X + (cw - Draw.W(g, fDetailTitle, big[i])) / 2, ov.Y + 34);
+                Draw.Txt(g, fCaption2, lbl[i], C.A(C.Muted, a), col.X + (cw - Draw.W(g, fCaption2, lbl[i])) / 2, ov.Y + 72);
+            }
+
+            float midY = ov.Bottom + 12, botY = M.Bottom - 24 - 116, midH = botY - 12 - midY;
+            float mpW = 360, catW = 214, nvW = (M.Width - 48) - mpW - catW - 24;
+
+            // ---- most played, with a bar for how much time each one got
+            var mp = new RectangleF(M.X + 24, midY, mpW, midH);
+            card(mp, "MOST PLAYED");
+            var top = rows.OrderByDescending(r => r.Item3).ThenByDescending(r => r.Item4).Take(Math.Max(1, (int)((midH - 44) / 31))).ToList();
+            if (top.Count == 0) Draw.Txt(g, fSmall, "Nothing played from the launcher yet.", C.A(C.Muted, a), mp.X + 16, mp.Y + 44);
+            int maxN = top.Count > 0 ? top.Max(r => r.Item3) : 1;
+            for (int i = 0; i < top.Count; i++)
+            {
+                var r = top[i]; float y = mp.Y + 36 + i * 31;
+                Draw.Txt(g, fCaption, (i + 1) + ".", C.A(C.Yellow, a), mp.X + 16, y);
+                string right = r.Item3 + (r.Item3 == 1 ? " time" : " times") + (r.Item4 >= 60 ? "  •  " + hm(r.Item4) : "");
+                float rw = Draw.W(g, fCaption2, right);
+                Draw.Txt(g, fCaption, Draw.FitText(g, fCaption, shortName(r.Item1), mp.Width - 58 - rw - 12), C.A(Color.White, a), mp.X + 38, y);
+                Draw.Right(g, fCaption2, right, C.A(C.Soft, a), mp.Right - 16, y + 2);
+                float bw = mp.Width - 54;
+                bar(new RectangleF(mp.X + 38, y + 21, bw, 4), Color.FromArgb(52, 42, 92), 1);
+                bar(new RectangleF(mp.X + 38, y + 21, Math.Max(4, bw * r.Item3 / (float)maxN), 4), C.Chips[i % C.Chips.Length], 1);
+            }
+
+            // ---- what kind of games: time (or plays, before any time is counted) per category
+            var ct = new RectangleF(mp.Right + 12, midY, catW, midH);
+            card(ct, "WHAT YOU PLAY");
+            var byCat = new Dictionary<string, int>();
+            bool useTime = rows.Any(r => r.Item4 >= 60);
+            foreach (var r in rows)
+                foreach (var tg in r.Item6.Tags ?? new string[0])
+                { int had; byCat.TryGetValue(tg, out had); byCat[tg] = had + (useTime ? r.Item4 : r.Item3); }
+            var cats = byCat.OrderByDescending(kv => kv.Value).Take(Math.Max(1, (int)((midH - 44) / 26))).ToList();
+            if (cats.Count == 0) Draw.Txt(g, fSmall, "Shows once you play.", C.A(C.Muted, a), ct.X + 16, ct.Y + 44);
+            int maxC = cats.Count > 0 ? cats[0].Value : 1;
+            for (int i = 0; i < cats.Count; i++)
+            {
+                float y = ct.Y + 36 + i * 26;
+                Draw.Txt(g, fCaption2, cats[i].Key.ToUpperInvariant(), C.A(Color.White, a), ct.X + 16, y);
+                Draw.Right(g, fCaption2, useTime ? hm(cats[i].Value) : cats[i].Value + "x", C.A(C.Soft, a), ct.Right - 16, y);
+                float bw = ct.Width - 32;
+                bar(new RectangleF(ct.X + 16, y + 16, bw, 4), Color.FromArgb(52, 42, 92), 1);
+                bar(new RectangleF(ct.X + 16, y + 16, Math.Max(4, bw * cats[i].Value / (float)maxC), 4), GenreColor(cats[i].Key), 1);
+            }
+
+            // ---- never played yet: installed, the players' favorites first
+            var wt = new RectangleF(ct.Right + 12, midY, nvW, midH);
+            card(wt, "NEVER PLAYED YET");
+            if (never.Count > 0) Draw.Right(g, fCaption2, never.Count + " games", C.A(C.Muted, a), wt.Right - 16, wt.Y + 11);
+            var pick = never.OrderBy(x => x.Item3).Take(Math.Max(1, (int)((midH - 44) / 31))).ToList();
+            if (pick.Count == 0) Draw.Txt(g, fSmall, "You have played everything. Nice.", C.A(C.Muted, a), wt.X + 16, wt.Y + 44);
+            for (int i = 0; i < pick.Count; i++)
+            {
+                float y = wt.Y + 36 + i * 31;
+                Draw.Txt(g, fCaption, Draw.FitText(g, fCaption, shortName(pick[i].Item1), wt.Width - 32), C.A(Color.White, a), wt.X + 16, y);
+                Draw.Txt(g, fCaption2, pick[i].Item2, C.A(C.Muted, a), wt.X + 16, y + 15);
+            }
+
+            // ---- the last 30 days: minutes played each day
+            var dy = new RectangleF(M.X + 24, botY, M.Width - 48 - StatsDataR.Width - 12, 116);
+            card(dy, "LAST 30 DAYS");
+            var today = DateTime.Now.Date; var mins = new float[30];
+            foreach (var se in sess)
+            {
+                int back = (int)(today - new DateTime(se.T, DateTimeKind.Utc).ToLocalTime().Date).TotalDays;
+                if (back >= 0 && back < 30) mins[29 - back] += se.S / 60f;
+            }
+            float maxM = Math.Max(1, mins.Max()), sum30 = mins.Sum();
+            Draw.Right(g, fCaption2, sum30 < 1 ? (sess.Count == 0 ? "fills in as you play" : "nothing this month") : hm((int)(sum30 * 60)) + " this month", C.A(C.Muted, a), dy.Right - 16, dy.Y + 11);
+            {
+                float bx = dy.X + 16, bw2 = dy.Width - 32, slot = bw2 / 30f, base0 = dy.Bottom - 26, hMax = 54;
+                for (int i = 0; i < 30; i++)
+                {
+                    float hh = mins[i] <= 0 ? 3 : Math.Max(5, hMax * mins[i] / maxM);
+                    bar(new RectangleF(bx + i * slot + 1.5f, base0 - hh, slot - 3, hh), mins[i] <= 0 ? Color.FromArgb(52, 42, 92) : (i == 29 ? C.Yellow : C.Pink), 1);
+                }
+                Draw.Txt(g, fCaption2, today.AddDays(-29).ToString("MMM d"), C.A(C.Muted, a), bx, base0 + 5);
+                Draw.Right(g, fCaption2, "today", C.A(C.Muted, a), bx + bw2, base0 + 5);
+            }
+
+            // ---- your data: one file to take to another PC
+            var dc = StatsDataR;
+            card(dc, "YOUR DATA");
+            Draw.Txt(g, fCaption2, "Back up or restore everything, or clear the play history", C.A(C.Muted, a), dc.X + 16, dc.Y + 36);
+            float bw3 = (dc.Width - 32 - 16) / 3;
+            Btn(g, "g:backup", new RectangleF(dc.X + 16, dc.Bottom - 46, bw3, 30), "BACK UP", false, a);
+            Btn(g, "g:restore", new RectangleF(dc.X + 16 + bw3 + 8, dc.Bottom - 46, bw3, 30), "RESTORE", false, a);
+            bool askingR = resetAsk > 0 && clock.Elapsed.TotalMilliseconds - resetAsk < 4000;
+            {
+                // clearing the history cannot be undone: a coral button, apart from the safe ones
+                var rr = new RectangleF(dc.X + 16 + 2 * (bw3 + 8), dc.Bottom - 46, bw3, 30);
+                float h; if (!btnHover.TryGetValue("g:reset", out h)) btnHover["g:reset"] = h = 0;
+                var coral = Color.FromArgb(255, 112, 112);
+                using (var p = Draw.RR(rr, rr.Height / 2))
+                {
+                    using (var b = new SolidBrush(C.A(askingR ? coral : C.Lerp(C.Panel2, Color.FromArgb(84, 40, 64), h), a))) g.FillPath(b, p);
+                    using (var pen = new Pen(C.A(coral, a * (0.6f + 0.4f * h)), 1.5f)) g.DrawPath(pen, p);
+                }
+                Draw.Center(g, fLabel, askingR ? "SURE?" : "RESET", C.A(askingR ? C.Ink : coral, a), rr);
+            }
+            if (askingR) settingsDirty = true;
+        }
+
+        // ---- backup and restore: one JSON file
+        BackupFile MakeBackup()
+        {
+            string cats = null; try { if (File.Exists(Paths.CategoriesFile)) cats = File.ReadAllText(Paths.CategoriesFile); } catch { }
+            return new BackupFile { Kind = "Boxguy Launcher backup", Version = 1, Made = DateTime.Now.ToString("yyyy-MM-dd HH:mm"), Prefs = prefs, Packs = custom, Categories = cats };
+        }
+        static void WriteBackup(BackupFile b, string file)
+        {
+            using (var ms = new MemoryStream())
+            {
+                using (var w = JsonReaderWriterFactory.CreateJsonWriter(ms, Encoding.UTF8, false, true, "  "))
+                    new DataContractJsonSerializer(typeof(BackupFile)).WriteObject(w, b);
+                File.WriteAllBytes(file, ms.ToArray());
+            }
+        }
+        void BackUp()
+        {
+            using (var d = new SaveFileDialog { Title = "Save a backup of the launcher", Filter = "Boxguy backup (*.json)|*.json", FileName = "Boxguy backup " + DateTime.Now.ToString("yyyy-MM-dd") + ".json" })
+            {
+                try { d.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments); } catch { }
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                try { prefs.Save(); WriteBackup(MakeBackup(), d.FileName); Msg("Backup saved: " + Path.GetFileName(d.FileName), true); }
+                catch (Exception ex) { Paths.Log(ex, "backup"); Msg("Could not save the backup there.", false); }
+            }
+        }
+        void Restore()
+        {
+            string file;
+            using (var d = new OpenFileDialog { Title = "Pick a launcher backup", Filter = "Boxguy backup (*.json)|*.json" })
+            {
+                try { d.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments); } catch { }
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                file = d.FileName;
+            }
+            BackupFile b = null;
+            try { using (var st = File.OpenRead(file)) b = (BackupFile)new DataContractJsonSerializer(typeof(BackupFile)).ReadObject(st); }
+            catch (Exception ex) { Paths.Log(ex, "restore read"); }
+            if (b == null || b.Kind != "Boxguy Launcher backup" || b.Prefs == null) { Msg("That file is not a Boxguy Launcher backup.", false); return; }
+            Confirm("RESTORE THIS BACKUP?", "From " + (b.Made ?? "an earlier date") + ". It replaces your favorites, history, stats and settings here. What you have now is saved in the data folder first. The launcher restarts after.", "KEEP IT", "RESTORE", () =>
+            {
+                try
+                {
+                    prefs.Save();
+                    WriteBackup(MakeBackup(), Path.Combine(Paths.Data, "before restore " + DateTime.Now.ToString("yyyy-MM-dd HHmm") + ".json"));
+                    var np = b.Prefs;
+                    // anything the backup does not have (a list, a text setting) keeps what is here now
+                    foreach (var fi in typeof(Prefs).GetFields(BindingFlags.Public | BindingFlags.Instance))
+                        if (!fi.FieldType.IsValueType && fi.GetValue(np) == null) fi.SetValue(np, fi.GetValue(prefs));
+                    if (!string.IsNullOrEmpty(np.MusicFile) && !File.Exists(Path.Combine(Paths.Data, np.MusicFile))) np.MusicFile = null; // music is not in the backup
+                    np.Save();
+                    if (b.Packs != null) Catalog.Save(baseDir, b.Packs);
+                    if (b.Categories != null) File.WriteAllText(Paths.CategoriesFile, b.Categories);
+                    prefs = Prefs.Load(); // anything saved before the restart keeps the restored data
+                    Paths.Trace("restored a backup from " + (b.Made ?? "?"));
+                    Application.Restart();
+                }
+                catch (Exception ex) { Paths.Log(ex, "restore"); Msg("Could not restore that backup.", false); }
+            });
+        }
+        string AgoText(long t0)
+        {
+            var ago = DateTime.UtcNow - new DateTime(t0, DateTimeKind.Utc);
+            return ago.TotalMinutes < 1 ? "just now" : ago.TotalMinutes < 60 ? (int)ago.TotalMinutes + "m ago" : ago.TotalHours < 24 ? (int)ago.TotalHours + "h ago"
+                 : ago.TotalDays < 7 ? (int)ago.TotalDays + "d ago" : new DateTime(t0, DateTimeKind.Utc).ToLocalTime().ToString("MMM d");
+        }
+
+        void DrawGeneral(Gfx g, float a)
         {
             var gb = GeneralButtons().ToDictionary(kv => kv.Key, kv => kv.Value);
             Action<int, string> card = (i, title) =>
@@ -10656,28 +11905,54 @@ namespace JackboxPartyLauncher
                     using (var b = new SolidBrush(C.A(Color.FromArgb(36, 27, 68), a))) g.FillPath(b, p);
                     using (var pen = new Pen(C.A(Color.FromArgb(58, 48, 98), a), 1.2f)) g.DrawPath(pen, p);
                 }
-                Draw.Txt(g, fLabel, title, C.A(C.Yellow, a), r.X + 16, r.Y + 10);
+                Draw.Txt(g, fLabel, title, C.A(C.Yellow, a), r.X + 16, r.Y + 12);
             };
-            Action<int, int, string> cap = (c, row, t) => Draw.Txt(g, fCaption2, t, C.A(C.Soft, a), CardR(c).X + 16, CardRow(c, row));
-            Action<int, int, string> capR = (c, row, t) => Draw.Right(g, fCaption2, t, C.A(C.Muted, a), CardR(c).Right - 16, CardRow(c, row));
-            Action<RectangleF, string, bool> box = (r, t, on) =>
+            // a row's name on the left, centered on its control; an optional quiet line under it
+            Action<int, int, string, string> name = (c, row, t, sub) =>
             {
-                using (var p = Draw.RR(r, 10)) using (var b = new SolidBrush(C.A(C.Panel2, a))) g.FillPath(b, p);
-                Draw.Txt(g, fSmall, Draw.FitText(g, fSmall, t, r.Width - 20), C.A(on ? Color.White : C.Muted, a), r.X + 10, r.Y + (r.Height - fSmall.LineH) / 2);
+                var ctl = CardCtl(c, row); float cy = ctl.Y + ctl.Height / 2;
+                if (sub == null) Draw.Txt(g, fSmall, t, C.A(C.Text, a), CardR(c).X + 16, cy - fSmall.LineH / 2);
+                else
+                {
+                    Draw.Txt(g, fSmall, t, C.A(C.Text, a), CardR(c).X + 16, cy - fSmall.LineH + 1);
+                    Draw.Txt(g, fCaption2, Draw.FitText(g, fCaption2, sub, GenLabelW + 20), C.A(C.Muted, a), CardR(c).X + 16, cy + 2);
+                }
+            };
+            // thin lines between rows
+            Action<int, int> rule = (c, rows) =>
+            {
+                var r = CardR(c);
+                using (var pen = new Pen(C.A(Color.FromArgb(48, 40, 84), a), 1f))
+                    for (int i = 1; i < rows; i++) { float y = CardRow(c, i); g.DrawLine(pen, r.X + 16, y, r.Right - 16, y); }
             };
 
             // ---- startup
+            // an on/off row: its name, a switch at the right end, the whole row lights up under the pointer
+            Action<string, int, int, string, bool> toggle = (id, c, row, label, on) =>
+            {
+                var rr = gb[id]; float h; if (!btnHover.TryGetValue(id, out h)) btnHover[id] = h = 0;
+                if (h > 0.01f) using (var p = Draw.RR(rr, 10)) using (var b = new SolidBrush(C.A(Color.FromArgb((int)(40 * h), 255, 255, 255), a))) g.FillPath(b, p);
+                name(c, row, label, null);
+                var ctl = CardCtl(c, row);
+                var tr = new RectangleF(ctl.Right - 38, ctl.Y + ctl.Height / 2 - 10, 38, 20);
+                using (var tp = Draw.RR(tr, 10)) using (var tb = new SolidBrush(C.A(on ? C.Yellow : Color.FromArgb(80, 70, 120), a))) g.FillPath(tb, tp);
+                float kx = on ? tr.Right - 17 : tr.X + 3;
+                using (var kb = new SolidBrush(C.A(on ? C.Ink : C.Soft, a))) g.FillEllipse(kb, kx, tr.Y + 3, 14, 14);
+                Draw.Right(g, fCaption2, on ? "ON" : "OFF", C.A(on ? C.Yellow : C.Muted, a), tr.X - 10, ctl.Y + (ctl.Height - fCaption2.LineH) / 2);
+            };
+
             card(0, "WHEN THE LAUNCHER OPENS");
-            cap(0, 0, "Screen");
-            string[] scr = { "LAST TIME", "FULL SCREEN", "WINDOW" };
+            rule(0, 5);
+            name(0, 0, "Screen", null);
+            string[] scr = { "LAST TIME", "FULL", "WINDOW" };
             for (int i = 0; i < 3; i++) Seg(g, "g:scr:" + i, gb["g:scr:" + i], scr[i], prefs.StartScreen == i, a);
-            cap(0, 1, "Opens on");
+            name(0, 1, "Opens on", null);
             string[] vw = { "LAST TIME", "PACKS", "GAMES" };
             for (int i = 0; i < 3; i++) Seg(g, "g:view:" + i, gb["g:view:" + i], vw[i], prefs.LaunchView == i, a);
-            cap(0, 2, "Showing");
-            string[] ft = { "LAST TIME", "ALL", "FAVORITES", "RECENT" };
+            name(0, 2, "Showing", null);
+            string[] ft = { "LAST", "ALL", "FAVS", "RECENT" };
             for (int i = 0; i < 4; i++) Seg(g, "g:filt:" + i, gb["g:filt:" + i], ft[i], prefs.LaunchFilter == i, a);
-            cap(0, 3, "Players to start with"); Draw.Txt(g, fCaption2, "Intro", C.A(C.Soft, a), gb["g:splash"].X, CardRow(0, 3)); // over its switch, like the other rows
+            name(0, 3, "Players", null);
             foreach (var pm in new[] { "g:pl:-", "g:pl:+" })
             {
                 var br = gb[pm]; float hh; if (!btnHover.TryGetValue(pm, out hh)) btnHover[pm] = hh = 0;
@@ -10691,16 +11966,19 @@ namespace JackboxPartyLauncher
             }
             string pl = prefs.StartPlayers == 0 ? "LAST TIME" : prefs.StartPlayers < 0 ? "ANY" : prefs.StartPlayers + (prefs.StartPlayers == 1 ? " PLAYER" : " PLAYERS");
             Draw.Center(g, fLabel, pl, C.A(Color.White, a), new RectangleF(gb["g:pl:-"].Right, gb["g:pl:-"].Y, gb["g:pl:+"].X - gb["g:pl:-"].Right, 30));
+            toggle("g:splash", 0, 4, "Splash art", !prefs.SkipSplash);
 
-            // ---- library
+            // ---- your games
             card(1, "YOUR GAMES");
-            cap(1, 0, "Games folder");
-            { var c = CardCtl(1, 0); box(new RectangleF(c.X, c.Y, c.Width - 184, 30), string.IsNullOrEmpty(prefs.GamesFolder) ? "Next to the launcher" : prefs.GamesFolder, true); }
+            rule(1, 4);
+            name(1, 0, "Games folder", string.IsNullOrEmpty(prefs.GamesFolder) ? "Next to the launcher" : prefs.GamesFolder);
             Btn(g, "g:folder", gb["g:folder"], "BROWSE", false, a);
             Btn(g, "g:folder0", gb["g:folder0"], "RESET", false, a);
-            cap(1, 1, "Packs you do not have");
+            name(1, 1, "Packs you lack", null);
             Seg(g, "g:miss:0", gb["g:miss:0"], "SHOW THEM", !prefs.HideMissing, a);
             Seg(g, "g:miss:1", gb["g:miss:1"], "HIDE THEM", prefs.HideMissing, a);
+            toggle("g:logo", 1, 2, "Skip game intro", prefs.SkipLogo);
+            toggle("g:recs", 1, 3, "Good for tonight", prefs.Recs);
             {
                 // a small (i) beside the card title: point at it to see how the launcher finds games and keeps its files
                 var ir = GamesInfoR; bool on = gamesInfoHover;
@@ -10711,9 +11989,10 @@ namespace JackboxPartyLauncher
 
             // ---- sound
             card(2, "SOUND");
+            rule(2, 4);
             Action<string, int, string, int> slider = (id, row, label, v) =>
             {
-                cap(2, row, label);
+                name(2, row, label, null);
                 var r = gb[id]; var tr = SliderTrack(r);
                 float h; if (!btnHover.TryGetValue(id, out h)) btnHover[id] = h = 0;
                 using (var p = Draw.RR(tr, 4)) using (var b = new SolidBrush(C.A(C.Panel2, a))) g.FillPath(b, p);
@@ -10722,36 +12001,30 @@ namespace JackboxPartyLauncher
                 float kx = tr.X + tr.Width * v / 100f, ky = tr.Y + tr.Height / 2, kr = 9 + 2 * h;
                 using (var b = new SolidBrush(C.A(Cream, a))) g.FillEllipse(b, kx - kr, ky - kr, kr * 2, kr * 2);
                 using (var pen = new Pen(C.A(C.Yellow, a), 2f)) g.DrawEllipse(pen, kx - kr, ky - kr, kr * 2, kr * 2);
-                Draw.Right(g, fLabel, v == 0 ? "OFF" : v + "%", C.A(v == 0 ? C.Muted : Color.White, a), r.Right, r.Y + (r.Height - fLabel.LineH) / 2);
+                Draw.Right(g, fLabel, v == 0 ? "OFF" : v + "%", C.A(v == 0 ? C.Muted : Color.White, a), r.Right - 2, r.Y + (r.Height - fLabel.LineH) / 2);
             };
             slider("g:sfx", 0, "Sound effects", 100 - prefs.SfxCut);
             slider("g:mus", 1, "Music", 100 - prefs.MusicCut);
-            if (!HasMusic) capR(2, 1, "no music file yet");
-            cap(2, 2, "Launcher music");
-            { var c = CardCtl(2, 2); box(new RectangleF(c.X, c.Y, c.Width - 184, 30), !HasMusic ? "No music" : string.IsNullOrEmpty(prefs.MusicFile) ? "Fibbage 3 lobby music" : "Your own music", HasMusic); }
+            toggle("g:musicon", 2, 2, "Play music", musicOn);
+            name(2, 3, "Launcher music", !HasMusic ? "No music file yet" : string.IsNullOrEmpty(prefs.MusicFile) ? "Fibbage 3 lobby music" : "Your own music");
             Btn(g, "g:music", gb["g:music"], "CHOOSE", false, a);
             Btn(g, "g:music0", gb["g:music0"], "RESET", false, a);
 
-            // ---- controls and fun
-            card(3, "CONTROLS AND FUN");
-            cap(3, 0, "Controller buttons");
-            if (prefs.PadStyle == 0) capR(3, 0, PadIsSony ? "PlayStation pad found" : "showing Xbox");
-            string[] pads = { "AUTOMATIC", "XBOX", "PLAYSTATION" };
+            // ---- extras
+            card(3, "CONTROLLER AND EXTRAS");
+            rule(3, 5);
+            name(3, 0, "Controller", prefs.PadStyle == 0 ? (PadIsSony ? "PlayStation pad found" : "showing Xbox") : null);
+            string[] pads = { "AUTO", "XBOX", "PS" };
             for (int i = 0; i < 3; i++) Seg(g, "g:pad:" + i, gb["g:pad:" + i], pads[i], prefs.PadStyle == i, a);
-            cap(3, 1, "Extras");
-            SwitchBtn(g, "jump", gb["jump"], "GOODBYE KISS", !prefs.NoGoodbyeJump, a);
-            SwitchBtn(g, "motion", gb["motion"], "LESS MOTION", prefs.LessMotion, a);
-            SwitchBtn(g, "g:splash", gb["g:splash"], "SPLASH ART", !prefs.SkipSplash, a);
-            SwitchBtn(g, "g:recs", gb["g:recs"], "GOOD FOR TONIGHT", prefs.Recs, a);
-            cap(3, 2, "Family and history");
-            SwitchBtn(g, "g:fam", gb["g:fam"], "FAMILY FRIENDLY", prefs.FamilyFriendly, a);
-            bool asking = clock.Elapsed.TotalMilliseconds - resetAsk < 4000;
-            Btn(g, "g:reset", gb["g:reset"], asking ? "PRESS AGAIN" : "RESET HISTORY", asking, a);
-            if (asking) settingsDirty = true;
+            toggle("motion", 3, 1, "Fewer animations", prefs.LessMotion);
+            toggle("jump", 3, 2, "Goodbye kiss", !prefs.NoGoodbyeJump);
+            toggle("g:fam", 3, 3, "Family friendly", prefs.FamilyFriendly);
+            toggle("g:gpu", 3, 4, "Hardware acceleration", this.card != null);
+            if (noGpu && this.card == null) { var ctl = CardCtl(3, 4); Draw.Right(g, fCaption2, "no graphics card found", C.A(C.Muted, a), ctl.Right - 92, ctl.Y + (ctl.Height - fCaption2.LineH) / 2); }
             if (gamesInfoHover) DrawGamesInfo(g, a);
         }
 
-        static RectangleF GamesInfoR { get { var c = CardR(1); return new RectangleF(c.X + 124, c.Y + 9, 18, 18); } }
+        RectangleF GamesInfoR { get { var c = CardR(1); float tw = Draw.W(null, fLabel, "YOUR GAMES"); return new RectangleF(c.X + 16 + tw + 8, c.Y + 12 + fLabel.LineH / 2 - 8.5f, 17, 17); } } // just after the card title, centered on it
         bool gamesInfoHover;
         static readonly string[] GamesInfoLines =
         {
@@ -10760,7 +12033,7 @@ namespace JackboxPartyLauncher
             "Packs you add in Library keep the game file you picked for them.",
             "Your covers, game pictures, music, play history and settings live in the data folder next to the launcher. Move the launcher folder and they all come along.",
         };
-        void DrawGamesInfo(Graphics g, float a)
+        void DrawGamesInfo(Gfx g, float a)
         {
             var ir = GamesInfoR;
             const float w = 400, pad = 14;
@@ -10808,8 +12081,10 @@ namespace JackboxPartyLauncher
 
         // the whole window is drawn again right away and once more a moment later: the text boxes are real Windows
         // controls, and where one had just been hidden its last picture could stay on screen (seen at full screen)
+        double gdiUntil; // a text box was just hidden: drawn the old way for a moment, which always covers where it was
         void RepaintAll()
         {
+            gdiUntil = clock.Elapsed.TotalMilliseconds + 700;
             forceFull = true; FullFor(400); Invalidate(true); Update();
             var t2 = new System.Windows.Forms.Timer { Interval = 90 };
             t2.Tick += delegate { t2.Stop(); t2.Dispose(); if (IsDisposed) return; forceFull = true; FullFor(300); Invalidate(true); };
@@ -10834,7 +12109,7 @@ namespace JackboxPartyLauncher
             settingsTab = 1; panelSnapStale = true; searchFocused = false; settingsMsg = null; setFocus = padNav ? "tab:1" : null;
             if (oskOpen) { oskOpen = false; oskTarget = null; }
             hoverTile = -1; overGear = false; overMusic = overSearch = false;
-            TakeSnapshot();
+            DropSnapshot(); // made only if the processor draws Settings (on the card the launcher is drawn live under it)
             settingsOpen = true;
             try { PrefillNewPack(); } catch (Exception ex) { Paths.Log(ex, "prefill new pack"); }
             Invalidate();
@@ -10857,7 +12132,7 @@ namespace JackboxPartyLauncher
         {
             prefs.LessMotion = !prefs.LessMotion; prefs.Save();
             DropLayers(); toolCacheKey = null; FullFor(300);
-            Msg(prefs.LessMotion ? "Less motion on: fewer animations." : "Less motion off: all animations back.", true);
+            Msg(prefs.LessMotion ? "Fewer animations: no confetti, twinkles or bouncing, and moves happen almost at once." : "All animations are back.", true);
         }
 
         void ToggleJump()
@@ -10874,7 +12149,7 @@ namespace JackboxPartyLauncher
         List<KeyValuePair<string, RectangleF>> SettingsFocusables()
         {
             var l = new List<KeyValuePair<string, RectangleF>>();
-            if (settingsTab == 1 || settingsTab == 2)
+            if (settingsTab == 1 || settingsTab == 2 || settingsTab == 3)
             {
                 foreach (var b in SettingsButtons()) l.Add(b);
                 return l;
@@ -10959,7 +12234,7 @@ namespace JackboxPartyLauncher
             Sfx.Play("click"); settingsDirty = true;
         }
 
-        void DrawSettingsFocus(Graphics g)
+        void DrawSettingsFocus(Gfx g)
         {
             if (setFocus == null || !padNav || oskOpen) return;
             var f = SettingsFocusables().FirstOrDefault(x => x.Key == setFocus);
@@ -10988,7 +12263,6 @@ namespace JackboxPartyLauncher
 
         void SettingsClick(PointF pt)
         {
-            mouseL = pt; // a press without any move before it still lands where it was pressed
             if (!ModalR.Contains(pt)) { CloseSettings(); return; }
             var id = SettingsButtonAt(pt);
             if (id == null) return;
@@ -11345,7 +12619,7 @@ namespace JackboxPartyLauncher
         }
 
         // a label with a small on/off switch at its right
-        void SwitchBtn(Graphics g, string id, RectangleF r, string label, bool on, float a)
+        void SwitchBtn(Gfx g, string id, RectangleF r, string label, bool on, float a)
         {
             float h; if (!btnHover.TryGetValue(id, out h)) btnHover[id] = h = 0;
             using (var p = Draw.RR(r, r.Height / 2))
@@ -11361,7 +12635,7 @@ namespace JackboxPartyLauncher
             using (var kb = new SolidBrush(C.A(on ? C.Ink : C.Soft, a))) g.FillEllipse(kb, kx, tr.Y + 2, 11, 11);
         }
 
-        void Btn(Graphics g, string id, RectangleF r, string text, bool primary, float a)
+        void Btn(Gfx g, string id, RectangleF r, string text, bool primary, float a)
         {
             float h; if (!btnHover.TryGetValue(id, out h)) btnHover[id] = h = 0;
             using (var p = Draw.RR(r, r.Height / 2))
@@ -11382,7 +12656,7 @@ namespace JackboxPartyLauncher
             }
         }
 
-        void Field(Graphics g, RectangleF r, TextBox tb, float a)
+        void Field(Gfx g, RectangleF r, TextBox tb, float a)
         {
             bool typing = oskOpen && tb != null && oskTarget == tb;
             bool focus = tb != null && (tb.Focused || typing);
@@ -11421,7 +12695,7 @@ namespace JackboxPartyLauncher
             }
         }
 
-        void SmallIconButton(Graphics g, string id, RectangleF r, bool plus, float a)
+        void SmallIconButton(Gfx g, string id, RectangleF r, bool plus, float a)
         {
             float h; btnHover.TryGetValue(id, out h);
             if (!btnHover.ContainsKey(id)) btnHover[id] = 0;
@@ -11448,11 +12722,11 @@ namespace JackboxPartyLauncher
             if (panelFades[lv] == null)
             {
                 var bm = new Bitmap(panelSnap.Width, panelSnap.Height, PixelFormat.Format32bppPArgb);
-                using (var fg = Graphics.FromImage(bm))
+                using (var fg = Gfx.Open(bm))
                 using (var ia = new ImageAttributes())
                 {
                     fg.Clear(Color.Transparent);
-                    ia.SetColorMatrix(new ColorMatrix { Matrix33 = lv / 12f });
+                    Gfx.SetAlpha(ia, lv / 12f);
                     fg.DrawImage(panelSnap, new Rectangle(0, 0, bm.Width, bm.Height), 0, 0, bm.Width, bm.Height, GraphicsUnit.Pixel, ia);
                 }
                 panelFades[lv] = bm;
@@ -11474,7 +12748,7 @@ namespace JackboxPartyLauncher
             }
             panelSnapX = rx; panelSnapY = ry;
             for (int k = 0; k < panelFades.Length; k++) if (panelFades[k] != null) { panelFades[k].Dispose(); panelFades[k] = null; }
-            using (var pg = Graphics.FromImage(panelSnap))
+            using (var pg = Gfx.Open(panelSnap))
             {
                 pg.Clear(Color.Transparent);
                 pg.SmoothingMode = SmoothingMode.AntiAlias;
@@ -11486,7 +12760,7 @@ namespace JackboxPartyLauncher
                 try { DrawSettings(pg); } finally { snapping = false; }
             }
         }
-        void DrawSettings(Graphics g)
+        void DrawSettings(Gfx g)
         {
             float a = snapping ? 1f : Draw.EaseOut(settingsAnim);
             if (!snapping)
@@ -11523,17 +12797,18 @@ namespace JackboxPartyLauncher
                 bool clipped = true;
                 try { g.SetClip(p, CombineMode.Intersect); } catch { clipped = false; } // Mono's drawing library can refuse this
                 if (clipped)
-                    using (var gb = new LinearGradientBrush(new RectangleF(M.X, M.Y, M.Width, 6), C.Purple, C.Pink, LinearGradientMode.Horizontal) { WrapMode = WrapMode.TileFlipXY })
+                    using (var gb = Gfx.Lin(new RectangleF(M.X, M.Y, M.Width, 6), C.Purple, C.Pink, LinearGradientMode.Horizontal))
                         g.FillRectangle(gb, M.X, M.Y, M.Width, 6);
                 g.Clip = clip;
                 using (var pen = new Pen(C.A(Color.FromArgb(70, 255, 255, 255), a), 1.2f)) g.DrawPath(pen, p);
             }
 
-            Draw.Txt(g, fLabel, "SETTINGS", C.A(C.Yellow, a), M.X + 30, M.Y + 20);
-            Draw.Txt(g, fDetailTitle, SettingsTitle, C.A(C.Text, a), M.X + 29, M.Y + 38);
+            Draw.Txt(g, fLabel, "SETTINGS", C.A(C.Yellow, a), M.X + 24, M.Y + 20);
+            Draw.Txt(g, fDetailTitle, SettingsTitle, C.A(C.Text, a), M.X + 23, M.Y + 38);
             // the two pages of Settings
             Seg(g, "tab:1", TabR(0), "GENERAL", settingsTab == 1, a);
             Seg(g, "tab:0", TabR(1), "LIBRARY", settingsTab == 0, a);
+            Seg(g, "tab:3", TabR(2), "STATS", settingsTab == 3, a);
             if (settingsMsg != null)
                 {
                     // all the room between the page title and the right edge; a message too long for one line wraps onto two
@@ -11553,7 +12828,7 @@ namespace JackboxPartyLauncher
 
             // close button
             {
-                var r = new RectangleF(M.Right - 52, M.Y + 22, 32, 32);
+                var r = new RectangleF(M.Right - 56, M.Y + 22, 32, 32);
                 float h; if (!btnHover.TryGetValue("close", out h)) btnHover["close"] = 0;
                 using (var b = new SolidBrush(C.A(C.Lerp(C.Panel2, C.Pink, h), a))) g.FillEllipse(b, r);
                 using (var pen = new Pen(C.A(Color.White, a), 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
@@ -11565,8 +12840,9 @@ namespace JackboxPartyLauncher
 
             if (settingsTab == 1) { DrawGeneral(g, a); goto settingsEnd; }
             if (settingsTab == 2) { DrawGameEdit(g, a); goto settingsEnd; }
+            if (settingsTab == 3) { DrawStats(g, a); goto settingsEnd; }
             // the catalog page in cards too: your packs, the cover, and the pack's details (the button sits below)
-            foreach (var cr in new[] { new RectangleF(LX - 14, M.Y + 92, LW + 28, 204), new RectangleF(LX - 14, M.Y + 308, LW + 28, 148), new RectangleF(RX - 14, M.Y + 92, RWd + 28, 364) }) // same top as General and Edit Game, 12 apart
+            foreach (var cr in new[] { new RectangleF(LX - 14, M.Y + 92, LW + 28, 240), new RectangleF(LX - 14, M.Y + 344, LW + 28, 148), new RectangleF(RX - 14, M.Y + 92, RWd + 28, 400) }) // same top as General and Edit Game, 12 apart
                 using (var cp = Draw.RR(cr, 14))
                 {
                     using (var cb = new SolidBrush(C.A(Color.FromArgb(36, 27, 68), a))) g.FillPath(cb, cp);
@@ -11615,7 +12891,7 @@ namespace JackboxPartyLauncher
             }
 
             // ---- left: cover
-            Draw.Txt(g, fLabel, "COVER", C.A(C.Yellow, a), LX, M.Y + 318); // same distance from its card top as ALL PACKS
+            Draw.Txt(g, fLabel, "COVER", C.A(C.Yellow, a), LX, M.Y + 354); // same distance from its card top as ALL PACKS
             var thr = Thumb;
             var img = PreviewCover();
             if (previewRounded == null || previewRoundedSrc != img)
@@ -11626,8 +12902,8 @@ namespace JackboxPartyLauncher
                 previewRounded = new Bitmap(pw, ph, PixelFormat.Format32bppPArgb);
                 using (var scaledImg = new Bitmap(pw, ph, PixelFormat.Format32bppPArgb))
                 {
-                    using (var sg = Graphics.FromImage(scaledImg)) { sg.InterpolationMode = InterpolationMode.HighQualityBicubic; sg.PixelOffsetMode = PixelOffsetMode.HighQuality; sg.DrawImage(img, new Rectangle(0, 0, pw, ph)); }
-                    using (var rg = Graphics.FromImage(previewRounded))
+                    using (var sg = Gfx.Open(scaledImg)) { sg.InterpolationMode = InterpolationMode.HighQualityBicubic; sg.PixelOffsetMode = PixelOffsetMode.HighQuality; sg.DrawImage(img, new Rectangle(0, 0, pw, ph)); }
+                    using (var rg = Gfx.Open(previewRounded))
                     using (var tb = new TextureBrush(scaledImg, WrapMode.Clamp))
                     using (var path = Draw.RR(new RectangleF(0, 0, pw, ph), 8 * scale))
                     { rg.SmoothingMode = SmoothingMode.AntiAlias; rg.FillPath(tb, path); }
@@ -11636,7 +12912,7 @@ namespace JackboxPartyLauncher
             if (a >= 0.998f) g.DrawImage(previewRounded, thr);
             else using (var ia = new ImageAttributes())
             {
-                ia.SetColorMatrix(new ColorMatrix { Matrix33 = a });
+                Gfx.SetAlpha(ia, a);
                 var pts = new[] { new PointF(thr.X, thr.Y), new PointF(thr.Right, thr.Y), new PointF(thr.X, thr.Bottom) };
                 g.DrawImage(previewRounded, pts, new RectangleF(0, 0, previewRounded.Width, previewRounded.Height), GraphicsUnit.Pixel, ia);
             }
@@ -11652,7 +12928,7 @@ namespace JackboxPartyLauncher
             // ---- right: form
             Draw.Txt(g, fLabel, editKey == null ? "PACK OR STANDALONE GAME NAME" : "PACK NAME", C.A(C.Yellow, a), RX, M.Y + 102); Field(g, FName, tbName, a);
             // a tip in the empty space beside the buttons
-            if (editKey == null) Draw.Txt(g, fCaption2, PadPS || padNav ? "Tip: hold SELECT on any pack or game to edit it right there" : "Tip: right-click any pack or game to edit it right there", C.A(C.Muted, a), LX - 2, M.Y + 481);
+            if (editKey == null) Draw.Txt(g, fCaption2, PadPS || padNav ? "Tip: hold SELECT on any pack or game to edit it right there" : "Tip: right-click any pack or game to edit it right there", C.A(C.Muted, a), LX - 2, M.Y + 517);
             Draw.Txt(g, fLabel, "GAME", C.A(C.Yellow, a), RX, M.Y + 166);
             Draw.Txt(g, fCaption2, "only for packs or games the scanner did not find", C.A(C.Muted, a), RX + Draw.W(g, fLabel, "GAME") + 8, M.Y + 168);
             Field(g, FExe, tbExe, a);
@@ -11707,15 +12983,21 @@ namespace JackboxPartyLauncher
                 case "g:miss:1": return "Shows only packs and games that are installed.";
                 case "g:sfx": return "How loud the clicks and other sound effects are.";
                 case "g:mus": return "How loud the background music is.";
-                case "g:music": return "Pick your own music file (MP3) to play in the background.";
+                case "g:music": return "Pick your own music to play in the background: MP3, M4A, WMA, WAV and other files Windows can play.";
                 case "g:music0": return "Go back to the built-in music: the Fibbage 3 lobby music from The Jackbox Party Pack 4.";
                 case "g:pad:0": return "Shows Xbox or PlayStation buttons to match the controller you use.";
-                case "g:pad:1": return "Always shows Xbox buttons (A, B, X, Y).";
-                case "g:pad:2": return "Always shows PlayStation buttons (cross, circle, square, triangle).";
+                case "g:pad:1": return "Always shows Xbox buttons:";
+                case "g:pad:2": return "Always shows PlayStation buttons:";
                 case "jump": return "The box guy jumps out and blows a kiss when you close the launcher.";
-                case "motion": return "Fewer animations: no confetti, twinkles or chasing lights, and a calmer frame rate. Good for slower PCs.";
+                case "motion": return "Turns off the confetti, twinkles, chasing lights and the box guy's hops, and tiles and pages move almost at once. A few quick fades stay. Good for slower PCs.";
                 case "g:fam": return "Hides the Naughty Pack and other adults-only games.";
-                case "g:reset": return "Clears your Recent list and play history (times played, last played, time spent). Press twice to confirm.";
+                case "g:text": return "Makes captions, descriptions and notes bigger, for reading from a couch. Titles and buttons stay the same.";
+                case "g:musicon": return "Plays the launcher music. The same as the music button at the top.";
+                case "g:gpu": return "The graphics card draws the launcher: much smoother, most of all at full screen. On by itself when a graphics card is found; without one, the processor draws everything.";
+                case "g:logo": return "Skips the Jackbox Games logo video when a pack starts. The video file is moved aside while the pack runs and put back when it closes.";
+                case "g:backup": return "Saves your favorites, play history, stats, game edits, hidden games, added packs and settings into one file. Covers and music are not included.";
+                case "g:restore": return "Loads a backup file. It replaces what the launcher has now (a copy of that is saved in the data folder first), then the launcher restarts.";
+                case "g:reset": return "Clears your Recent list and play history (times played, last played, time spent, the charts). Press twice to confirm.";
                 // Library
                 case "browse": return "Pick the pack or game's exe (or its folder). Only needed for games the scanner did not find.";
                 case "steam": return "Paste a Steam store link first: this fills in the description, the game list and the cover.";
@@ -11731,6 +13013,7 @@ namespace JackboxPartyLauncher
                 case "ge:pmax-": case "ge:pmax+": return "The most players this game allows.";
                 case "ge:min-": case "ge:min+": return "About how long the game takes. Small steps for short games, bigger ones for long games (up to 100 hours).";
                 case "ge:orig": return "Undo all your changes to this game: name, picture, description, categories, players and length.";
+                case "ge:hide": return "Keeps this game out of the Games view, search and picks. It still shows on its pack's page, where you can open it and show it again.";
                 case "ge:save": return "Save your changes to this game.";
                 case "ge:cancel": return "Close without saving.";
             }
@@ -11740,7 +13023,7 @@ namespace JackboxPartyLauncher
             if (id.StartsWith("ge:tag:")) return "Turn this category on or off for the game. The first one picked is its main category.";
             return null;
         }
-        void DrawSettingTip(Graphics g)
+        void DrawSettingTip(Gfx g)
         {
             if (overBtn == null || padNav || settingsAnim < 1f || quitAsk) return;
             string tip = SettingTip(overBtn); if (tip == null) return;
@@ -11750,10 +13033,12 @@ namespace JackboxPartyLauncher
             RectangleF b = RectangleF.Empty; foreach (var kv in SettingsButtons()) if (kv.Key == overBtn) { b = kv.Value; break; } if (b.IsEmpty) return;
             const float tw = 280, pad = 10;
             float th = Draw.MixedHeight(fCaption2, tip, tw - pad * 2, 200f) + pad * 2 - 2;
+            bool padIcons = overBtn == "g:pad:1" || overBtn == "g:pad:2"; // the buttons themselves, under the words
+            if (padIcons) th += 26;
             // the text boxes are real Windows controls and would cover a tip drawn under them, so the tip goes
             // where none of them is (below or above the button, centered or lined up with either edge)
             var boxes = new List<RectangleF>();
-            foreach (var tb in AllBoxes) if (tb.Visible) { var bb = tb.Bounds; boxes.Add(new RectangleF((bb.X - offX) / scale - 4, (bb.Y - offY) / scale - 4, bb.Width / scale + 8, bb.Height / scale + 8)); }
+            foreach (var tb in AllBoxes) if (tb.Visible) { var bb = tb.Bounds; boxes.Add(new RectangleF((bb.X / rf - offX) / scale - 4, (bb.Y / rf - offY) / scale - 4, bb.Width / rf / scale + 8, bb.Height / rf / scale + 8)); }
             RectangleF r = RectangleF.Empty;
             foreach (var below in new[] { true, false })
                 foreach (var xa in new[] { b.X + b.Width / 2 - tw / 2, b.Right - tw, b.X })
@@ -11785,9 +13070,14 @@ namespace JackboxPartyLauncher
                 using (var pen = new Pen(C.A(C.Yellow, 0.6f * a), 1.2f)) g.DrawPath(pen, p);
             }
             Draw.MixedBlock(g, fCaption2, tip, C.A(C.Text, a), r.X + pad, r.Y + pad - 1, tw - pad * 2, 200f);
+            if (padIcons)
+            {
+                string[] marks = { "A", "B", "X", "Y" }; float d = 20;
+                for (int k = 0; k < 4; k++) DrawPadMark(g, marks[k], new RectangleF(r.X + pad + k * (d + 6), r.Bottom - pad - d + 1, d, d), a, overBtn == "g:pad:2");
+            }
         }
 
-        void DrawGear(Graphics g, float a)
+        void DrawGear(Gfx g, float a)
         {
             var r = Draw.Grow(GearR, 1 + 0.08f * gearHover);
             using (var p = new GraphicsPath())
@@ -11855,6 +13145,10 @@ namespace JackboxPartyLauncher
             Paths.Migrate();
 
             Paths.Trace("start");
+            GpuWarm.Start();
+            // the first time a font is looked up by name, Windows' drawing library lists every installed font
+            // (about a third of a second with many fonts). Done now on its own thread, while the launcher gets ready.
+            try { new System.Threading.Thread(() => { var sw = Stopwatch.StartNew(); try { using (var f = new Font("Segoe UI", 12f, FontStyle.Bold, GraphicsUnit.Pixel)) { } } catch { } Paths.Trace("fonts listed early in " + sw.ElapsedMilliseconds + " ms"); }) { IsBackground = true, Name = "font warm" }.Start(); } catch { }
             // the game pictures are read from disk while the splash is on screen, so the first tiles do not wait for them
             try
             {

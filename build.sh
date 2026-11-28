@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 R=""
 for f in assets/covers/*; do n=$(basename "$f"); R="$R -resource:$f,${n%.*}.png"; done
 for f in assets/fonts/*.ttf; do R="$R -resource:$f,$(basename "$f")"; done
-[ -f assets/music.mp3 ] && R="$R -resource:assets/music.mp3,music.mp3"
+[ -f assets/music.m4a ] && R="$R -resource:assets/music.m4a,music.m4a"
 mkdir -p out
 mcs -target:winexe -optimize+ -sdk:4.5 -win32res:assets/version.res \
   -r:System.Windows.Forms.dll -r:System.Drawing.dll -r:System.Runtime.Serialization.dll \

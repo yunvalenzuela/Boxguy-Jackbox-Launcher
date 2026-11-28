@@ -35,7 +35,7 @@
   <ItemGroup>
     <EmbeddedResource Include="assets\covers\*.*" LogicalName="%(Filename).png" />
     <EmbeddedResource Include="assets\fonts\*.ttf" LogicalName="%(Filename)%(Extension)" />
-    <EmbeddedResource Include="assets\music.mp3" LogicalName="music.mp3" />
+    <EmbeddedResource Include="assets\music.m4a" LogicalName="music.m4a" />
   </ItemGroup>
 
 </Project>
