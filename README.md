@@ -188,23 +188,6 @@ Boxguy does not need to be installed and does not depend on Steam being installe
 
 </div>
 
-## Controls
-
-| Action | Keyboard and mouse | Controller |
-| :--- | :--- | :--- |
-| **Open or play** | <kbd>Enter</kbd> | <kbd>A</kbd> |
-| **Back** | <kbd>Esc</kbd> | <kbd>B</kbd> |
-| **Favorite** | Click the heart | <kbd>X</kbd> |
-| **Surprise me** | <kbd>Ctrl</kbd> + <kbd>R</kbd> | <kbd>Y</kbd> |
-| **Packs or games** | <kbd>Tab</kbd> | <kbd>LT</kbd> / <kbd>RT</kbd> |
-| **Next or previous pack** | <kbd>Page Up</kbd> / <kbd>Page Down</kbd> | <kbd>LB</kbd> / <kbd>RB</kbd> |
-| **Search** | *Just start typing* | Click either stick |
-| **Bigger or smaller tiles** | <kbd>Ctrl</kbd> + <kbd>+</kbd> / <kbd>-</kbd> (<kbd>Ctrl</kbd> + <kbd>0</kbd> resets) | Hold <kbd>LB</kbd>, right stick up or down |
-| **Edit a pack or game** | Right-click | <kbd>SELECT</kbd> (hold) |
-| **Settings** | <kbd>Ctrl</kbd> + <kbd>,</kbd> | <kbd>SELECT</kbd> (tap) |
-| **Full screen** | <kbd>F11</kbd> | <kbd>START</kbd> (tap) |
-| **All controls** | <kbd>F1</kbd> | <kbd>START</kbd> (hold) |
-
 ## Technical details & Building
 
 <details>
