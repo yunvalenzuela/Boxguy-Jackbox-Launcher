@@ -49,7 +49,6 @@ Made for myself and as a .NET / C# learning project, so it is not trying to repl
 | **Finds your games by itself** | Scans Steam libraries and nearby folders automatically, notices new installs while open, and queues anything unsure for confirmation. |
 | **Add anything** | Add any pack, game, or program by hand with a custom cover, description, categories, player count and length. |
 | **Controller & screen ready** | Xbox and PlayStation button prompts, full navigation, and an on-screen keyboard. Resizable for wide, ultrawide and portrait screens. |
-| **Smooth on the graphics card** | Everything is drawn with Direct2D on your GPU, so it runs at your monitor's full refresh rate, even in full screen. PCs without a graphics card use the processor instead. |
 | **Play stats** | Time played, most played games, what kinds of games you play, games you have never tried and a 30 day chart. |
 | **Back up and restore** | Your favorites, history, stats, edits and settings in one small file, ready for a new PC or a reinstall. |
 | **Skip game intro** | Optionally skips the Jackbox Games logo video when a pack starts. |
