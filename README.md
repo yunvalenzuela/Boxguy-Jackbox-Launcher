@@ -60,7 +60,6 @@ Made for myself and as a .NET / C# learning project, so it is not trying to repl
 **Requirements:**
 - Windows 10 or 11 (64-bit recommended)
 - Your own installed copies of the Jackbox games
-- *(Linux and macOS executables can also be exported from the source code, though they are currently untested.)*
 
 1. Download `Boxguy-Launcher-for-Jackbox-v1.1.0.exe` from the [**Releases**](https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher/releases) page.
 2. Put it anywhere you like. It works best in the same folder as your games, but it also finds Steam installs on its own. It is recommended to make a shortcut for your desktop.
