@@ -393,8 +393,6 @@ Expect rough edges. It is a personal project, tested mostly on my own PC.
 - **Jackbox Games, Inc.** made every game this launcher opens. "Jackbox", "The Jackbox Party Pack", all game names, logos, pack cover art and descriptions of their games belong to Jackbox Games, Inc. They are used here only to identify the games, in a free, non-commercial fan project, which I believe falls under fair use. If you are from Jackbox Games and want anything changed or removed, please [open an issue](https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher/issues) and I will do it.
 - **Background music:** the Fibbage 3 lobby music from The Jackbox Party Pack 4, by Jackbox Games, Inc.
 - **Supria Sans** is a typeface by Hoftype.
-- **XP background:** a free-to-reuse sky and hills picture, shown faintly behind the Windows XP theme (`assets/bg_xp.jpg`).
 - **Theme lettering:** Press Start 2P, Share Tech Mono, Monocraft, Inter, Josefin Sans and Bebas Neue, free fonts by their authors under the SIL Open Font License, and Schoolbell, under the Apache License 2.0. Each license, with its authors, is in `assets/fonts/licenses`. Inter (ExtraBold, named Boxguy Inter) and Josefin Sans (Bold, named Midnight Deco, since Josefin Sans is a Reserved Font Name) are included as fixed cuts of their variable fonts, and Monocraft as a subset of the letters the launcher uses. The XP theme letters in Franklin Gothic Medium and Tahoma, which come with Windows.
-- Player rankings used for popularity come from community votes on [unduel.com](https://unduel.com).
 
 Please support Jackbox by buying their games: https://www.jackboxgames.com
