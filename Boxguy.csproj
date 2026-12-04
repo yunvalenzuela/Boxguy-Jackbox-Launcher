@@ -17,7 +17,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="src\Launcher.cs" />
+    <Compile Include="src\*.cs" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
     <Reference Include="System.Runtime.Serialization" />
@@ -28,6 +28,7 @@
   <!-- pictures that are part of the project -->
   <ItemGroup>
     <EmbeddedResource Include="assets\splash_rgb.jpg" LogicalName="splash_rgb.jpg" />
+    <EmbeddedResource Include="assets\bg_xp.jpg" LogicalName="bg_xp.jpg" />
     <EmbeddedResource Include="assets\splash_a.png" LogicalName="splash_a.png" />
   </ItemGroup>
 

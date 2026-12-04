@@ -11,6 +11,6 @@ for f in assets/fonts/*.ttf; do R="$R -resource:$f,$(basename "$f")"; done
 mkdir -p out
 mcs -target:winexe -optimize+ -sdk:4.5 -win32res:assets/version.res \
   -r:System.Windows.Forms.dll -r:System.Drawing.dll -r:System.Runtime.Serialization.dll \
-  -resource:assets/splash_rgb.jpg,splash_rgb.jpg -resource:assets/splash_a.png,splash_a.png $R \
-  "-out:out/Boxguy Launcher for Jackbox.exe" src/Launcher.cs
+  -resource:assets/splash_rgb.jpg,splash_rgb.jpg -resource:assets/bg_xp.jpg,bg_xp.jpg -resource:assets/splash_a.png,splash_a.png $R \
+  "-out:out/Boxguy Launcher for Jackbox.exe" src/*.cs
 echo "Done: out/Boxguy Launcher for Jackbox.exe"
