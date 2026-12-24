@@ -279,8 +279,6 @@ Full controller support with Xbox or PlayStation prompts, and a controls list a 
 
 ![Pointing at Phone remote in Settings shows a QR code to connect a phone](docs/remote-qr.png)
 
-![The TV layout, with controller hints at the bottom](docs/tv-layout.png)
-
 ### Always up to date
 <div align="justify">
 
