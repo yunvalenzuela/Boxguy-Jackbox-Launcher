@@ -67,8 +67,6 @@ Made for myself and as a .NET / C# learning project, so it is not trying to repl
 - Your own installed copies of the Jackbox games
 - For phone voting: phones on the same Wi-Fi as the PC
 
-<img src="docs/dotnet-setup.png" width="420" alt="The launcher offering to install .NET 10 on a PC that does not have it">
-
 1. Download `Boxguy-Launcher-for-Jackbox-v1.3.0.exe` from the [**Releases**](https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher/releases) page.
 2. Put it anywhere you like. It works best in the same folder as your games, but it also finds Steam installs on its own. It is recommended to make a shortcut for your desktop for easy access.
 3. Run it. A short welcome tour shows you around, and your packs should show up within a few seconds.
