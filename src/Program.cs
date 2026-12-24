@@ -10,8 +10,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("Boxguy Launcher for Jackbox")]
 [assembly: AssemblyCompany("Yun Valenzuela")]
 [assembly: AssemblyCopyright("Jackbox Games, Inc.")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 namespace JackboxPartyLauncher
 {
@@ -40,6 +40,7 @@ namespace JackboxPartyLauncher
             Paths.Migrate();
 
             Paths.Trace("start");
+            GameList.LoadSaved(); // packs from the last downloaded game list, before the pack list is made
             Launcher.CleanOldExeAtStart();
             GpuWarm.Start();
             // the first time a font is looked up by name, Windows' drawing library lists every installed font

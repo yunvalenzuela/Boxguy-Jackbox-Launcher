@@ -27,6 +27,7 @@ namespace JackboxPartyLauncher
         Graphics frameG;
         Rectangle lastClear;
         public Action Pressed;                        // set by the launcher
+        public Bitmap Frame { get { return frame; } }  // what he looks like right now (premultiplied), for screenshots
         public bool Hovered;
 
         public GuyWindow(Image guy, float scale)

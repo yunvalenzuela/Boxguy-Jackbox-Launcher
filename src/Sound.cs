@@ -183,8 +183,9 @@ namespace JackboxPartyLauncher
             int n = samples.Count;
             var data = new byte[44 + n * 2];
             Action<int, string> str = (o, v) => { for (int i = 0; i < 4; i++) data[o + i] = (byte)v[i]; };
-            Action<int, int> i32 = (o, v) => BitConverter.GetBytes(v).CopyTo(data, o);
-            Action<int, short> i16 = (o, v) => BitConverter.GetBytes(v).CopyTo(data, o);
+            // written straight into the buffer (no small array per number: this runs for every sample of every sound)
+            Action<int, int> i32 = (o, v) => System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(o), v);
+            Action<int, short> i16 = (o, v) => System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(o), v);
             str(0, "RIFF"); i32(4, 36 + n * 2); str(8, "WAVE"); str(12, "fmt "); i32(16, 16); i16(20, 1); i16(22, 1);
             i32(24, Rate); i32(28, Rate * 2); i16(32, 2); i16(34, 16); str(36, "data"); i32(40, n * 2);
             for (int i = 0; i < n; i++)
@@ -254,6 +255,55 @@ namespace JackboxPartyLauncher
 
         public Music() : this(Paths.MusicFile) { }
         bool ready; string file;
+        // ---- a playlist (v1.3): the tracks in data\music, one after another (shuffled, or in name order), with Next()
+        List<string> tracks; int at = -1; bool shuffle; readonly Random rng = new Random(); double nextCheck;
+        public bool IsPlaylist { get { return tracks != null; } }
+        public int TrackCount { get { return tracks != null ? tracks.Count : 0; } }
+        public string Title { get { return file == null ? null : Path.GetFileNameWithoutExtension(file); } }
+        public event Action<string> TrackChanged; // a new track started (its title)
+        public Music(List<string> files, bool shuffle)
+        {
+            this.shuffle = shuffle;
+            tracks = new List<string>(files);
+            if (shuffle) Shuffle(null); else tracks.Sort(StringComparer.OrdinalIgnoreCase);
+            ok = tracks.Count > 0; at = 0; file = ok ? tracks[0] : null;
+        }
+        void Shuffle(string notFirst)
+        {
+            for (int i = tracks.Count - 1; i > 0; i--) { int j = rng.Next(i + 1); var t = tracks[i]; tracks[i] = tracks[j]; tracks[j] = t; }
+            if (notFirst != null && tracks.Count > 1 && tracks[0] == notFirst) { var t = tracks[0]; tracks[0] = tracks[1]; tracks[1] = t; } // never the same track twice in a row
+        }
+        public void SetShuffle(bool on)
+        {
+            if (tracks == null || on == shuffle) return;
+            shuffle = on; string cur = file;
+            if (on) Shuffle(null); else tracks.Sort(StringComparer.OrdinalIgnoreCase);
+            at = Math.Max(0, tracks.IndexOf(cur)); // the track playing stays; the order after it changes
+        }
+        /// <summary>Skips to the next track (a playlist only). Tracks Windows cannot play are passed over.</summary>
+        public void Next()
+        {
+            if (tracks == null || tracks.Count == 0) return;
+            bool wasPlaying = playing; float v = Vol;
+            bool nested = openingNext; openingNext = true; // Open() must not start another Next() while this one looks for a track that plays
+            try
+            {
+            for (int tries = 0; tries < tracks.Count; tries++)
+            {
+                at++;
+                if (at >= tracks.Count) { at = 0; if (shuffle) Shuffle(file); }
+                Send("stop " + Alias); Send("close " + Alias);
+                file = tracks[at]; ready = false; playing = false; ok = true;
+                Open();
+                if (ok) break;
+            }
+            }
+            finally { openingNext = nested; }
+            if (!ok) return;
+            Vol = v; lastVol = -1; SetVol(Vol * Vol);
+            if (wasPlaying) { Cmd("play " + Alias); playing = true; }
+            var h = TrackChanged; if (h != null) h(Title);
+        }
         // the file is opened by Open(), called a moment after the launcher has opened (opening it takes Windows
         // about 0.1 s, which froze the opening animation). It has to be the window's own thread: the music
         // device did not open from a thread of its own.
@@ -269,10 +319,12 @@ namespace JackboxPartyLauncher
             {
                 Send("close " + Alias);
                 ok = Send("open \"" + file + "\" type mpegvideo alias " + Alias) == 0;
-                if (ok) { lastVol = -1; SetVol(0); ready = true; }
+                if (ok) { lastVol = -1; SetVol(Vol * Vol); ready = true; }
+                else if (tracks != null && tracks.Count > 1 && !openingNext) { openingNext = true; try { Next(); } finally { openingNext = false; } } // a track it cannot play: the next one
             }
             catch { ok = false; }
         }
+        bool openingNext;
 
         static int Send(string cmd) { try { return mciSendString(cmd, null, 0, IntPtr.Zero); } catch { return -1; } }
         static void Cmd(string c) { Send(c); }
@@ -290,8 +342,20 @@ namespace JackboxPartyLauncher
             if (!ok || !ready) return; // still opening: the fade starts once it is open
             float step = dt / fadeSeconds;
             if (Vol < target) Vol = Math.Min(target, Vol + step); else if (Vol > target) Vol = Math.Max(target, Vol - step);
-            if (target > 0 && !playing) { Cmd("play " + Alias + " repeat"); playing = true; }
+            if (target > 0 && !playing) { Cmd("play " + Alias + (tracks == null || tracks.Count == 1 ? " repeat" : "")); playing = true; }
             SetVol(Vol * Vol);
+            // a playlist: when a track has played to its end, the next one starts (looked at twice a second)
+            if (tracks != null && tracks.Count > 1 && playing)
+            {
+                nextCheck -= dt;
+                if (nextCheck <= 0)
+                {
+                    nextCheck = 0.5;
+                    var sb = new StringBuilder(32);
+                    try { mciSendString("status " + Alias + " mode", sb, sb.Capacity, IntPtr.Zero); } catch { }
+                    if (sb.ToString() == "stopped") Next();
+                }
+            }
             if (Vol <= 0 && target <= 0 && playing) { Cmd("pause " + Alias); playing = false; }
         }
 
