@@ -752,6 +752,7 @@ namespace JackboxPartyLauncher
             DrawParticles(g);
             DrawOsk(g);
             DrawVote(g);
+            DrawWinners(g);
             if (gsOpen) try { sv = EnterLayer(g, NeedGs); DrawGameSettings(g); } finally { LeaveLayer(g, sv); }
             if (helpOpen) try { sv = EnterLayer(g, NeedHelp); DrawHelp(g); } finally { LeaveLayer(g, sv); }
             DrawQuitLayer(g);

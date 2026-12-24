@@ -1459,16 +1459,20 @@ namespace JackboxPartyLauncher
                 roomA = leftX + cw + 24 > W + EX - 26 - hintsW ? 0 : roomA;
             }
             queuePillR = RectangleF.Empty;
-            if (prefs.Queue != null && prefs.Queue.Count > 0 && gridA > 0.01f)
+            if (gridA > 0.01f)
             {
+                // always there (v1.3): with nothing queued it is an outline that opens the playlists
                 int qn = QueueItems().Count;
-                if (qn > 0)
                 {
-                    string ql = "QUEUE  " + qn;
+                    string ql = qn > 0 ? "QUEUE  " + qn : "QUEUE";
                     var pr = new RectangleF(leftX, H - 29, Draw.W(g, fBadge, ql) + 26, 22);
                     queuePillR = pr;
-                    using (var pp = Draw.RR(pr, 11)) using (var pb = new SolidBrush(C.A(queuePillHover ? Color.White : C.Teal, a * gridA))) g.FillPath(pb, pp);
-                    Draw.Center(g, fBadge, ql, C.A(C.Ink, a * gridA), new RectangleF(pr.X, pr.Y + 0.5f, pr.Width, pr.Height));
+                    using (var pp = Draw.RR(pr, 11))
+                    {
+                        if (qn > 0) using (var pb = new SolidBrush(C.A(queuePillHover ? Color.White : C.Teal, a * gridA))) g.FillPath(pb, pp);
+                        else using (var pn = new Pen(C.A(queuePillHover ? Color.White : C.Teal, a * gridA * 0.8f), 1.5f)) g.DrawPath(pn, pp);
+                    }
+                    Draw.Center(g, fBadge, ql, C.A(qn > 0 ? C.Ink : queuePillHover ? Color.White : C.Teal, a * gridA), new RectangleF(pr.X, pr.Y + 0.5f, pr.Width, pr.Height));
                     leftX = pr.Right + 14;
                     roomA = leftX + cw + 24 > W + EX - 26 - hintsW ? 0 : roomA;
                 }

@@ -47,8 +47,11 @@ Made for myself and as a .NET / C# learning project, so it is not trying to repl
 | **Finds your games by itself** | Scans your Steam libraries and the folders around it automatically, notices new installs while open, and queues anything unsure for confirmation. |
 | **Game night filters** | Filter by player count, categories (drawing, trivia, deception, writing, sound and more), Favorites or Recent, and sort by popularity, pack, category or name. |
 | **Smart picks** | **Good for tonight** shows a row of fresh picks that fit your player count; **Surprise me** spins through the tiles and picks for you. |
-| **Vote from phones** | Players scan a QR code, suggest what they want from every pack and game, then everyone votes on the list. No app, no account. |
-| **Game night queue** | Line up to 12 games. When a game closes, the next one is offered right away. |
+| **Vote from phones** | Players scan a QR code, join with a name, suggest what they want from every pack and game, then everyone votes on the list. One veto each per round. No app, no account. |
+| **Phone remote** | Scan a QR code and drive the launcher from your phone, like a TV remote or, sideways, a controller. |
+| **TV layout** | Controller hints and a slightly bigger full screen for the couch, on by itself when a controller is used. |
+| **Game night queue** | Line up to 12 games, or load a ready-made or saved playlist in one click. When a game closes, the next one is offered right away. |
+| **Who won?** | Tap the winners after each game, and the recap crowns the champion of the night. |
 | **More like this** | After a game the room votes on it, then it suggests similar games that fit the same number of players. |
 | **Tonight's recap** | Games played, time spent and the game of the night, as a poster ready to share. |
 | **Themes** | 13 looks for the whole launcher, each with its own lettering, buttons, backdrop and sounds. |
@@ -59,17 +62,20 @@ Made for myself and as a .NET / C# learning project, so it is not trying to repl
 ## Getting started
 
 **Requirements:**
-- Windows 10 or 11 (64-bit recommended)
+- Windows 10 or 11, 64-bit
+- Microsoft's free [.NET Desktop Runtime 10](https://dotnet.microsoft.com/download/dotnet/10.0) (x64). No need to get it first: if the PC does not have it, the launcher says so when it opens and installs it for you (Microsoft's official installer, about 60 MB; Windows asks for permission).
 - Your own installed copies of the Jackbox games
 - For phone voting: phones on the same Wi-Fi as the PC
 
-1. Download `Boxguy-Launcher-for-Jackbox-v1.2.0.exe` from the [**Releases**](https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher/releases) page.
+<img src="docs/dotnet-setup.png" width="420" alt="The launcher offering to install .NET 10 on a PC that does not have it">
+
+1. Download `Boxguy-Launcher-for-Jackbox-v1.3.0.exe` from the [**Releases**](https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher/releases) page.
 2. Put it anywhere you like. It works best in the same folder as your games, but it also finds Steam installs on its own. It is recommended to make a shortcut for your desktop for easy access.
 3. Run it. A short welcome tour shows you around, and your packs should show up within a few seconds.
 4. If something is missing, open **Settings > Library** and add it, or point **Games folder** in **Settings > General** at where your games live.
 
 > [!TIP]
-> **Already on an older version?** From v1.2.0 on, the launcher updates itself in one click. If you are on v1.1.0 or older, download v1.2.0 by hand this one time and replace the old exe. Your `data` folder stays as it is.
+> **Already on an older version?** From v1.2.0 on, the launcher updates itself in one click. Updating from v1.2.0 to v1.3.0 works the same way: when v1.3.0 opens, it installs .NET 10 if the PC does not have it yet. If you are on v1.1.0 or older, download the newest version by hand this one time and replace the old exe. Your `data` folder stays as it is.
 
 ## A quick tour
 
@@ -150,6 +156,10 @@ Cannot decide? It spins through the tiles and lands on one for you.
 
 Press <kbd>Ctrl</kbd> + <kbd>P</kbd> and a QR code appears. Everyone scans it on the same Wi-Fi, no app or account needed. On their phone they can search every pack and game you have and suggest the one they want. The list fills with what people suggest, and everyone votes for any game on it, not only their own. Votes show up live on the big screen.
 
+Each phone joins with a name, like in a Jackbox game, and the names show under the code on the big screen (click a name twice to remove that phone). The player count follows the phones that join. On the phone, the list can be sorted by most votes, and the game browser sorts by fit, name, pack or length, with a **Fits tonight only** filter.
+
+Everyone gets one **veto** per round: a vetoed game is struck out, cannot win, and its votes go back to their owners. Tap your veto again to take it back.
+
 When the votes are in, **End voting** opens the winner. Still cannot agree? **Pick for us** spins between the suggested games, and it settles ties too.
 
 </div>
@@ -163,9 +173,20 @@ When the votes are in, **End voting** opens the winner. Still cannot agree? **Pi
 
 Press <kbd>Ctrl</kbd> + <kbd>Q</kbd> on any game to add it to the queue (up to 12). When a game closes, an **Up next** card offers the next one, so the night keeps moving. Reorder or remove games any time from the queue list: the **QUEUE** button at the bottom left, <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Q</kbd>, or on a controller, tap the View / Create button (or go down past the last row of tiles). On a controller, hold <kbd>X</kbd> to queue a game.
 
+**Playlists** sit at the top of the queue card. Four are made fresh each time from your library and history: **Warm up** (three short games), **Mixed night** (about an hour and a half, never the same category twice in a row), **Forgotten favorites** (played a few times, but not in three weeks) and **Big group** (8 players or more). **Save this queue** keeps the current queue by name, so a favorite night is one click away next time.
+
 </div>
 
 ![The queue and the Up next card](docs/queue.png)
+
+### Who won?
+<div align="justify">
+
+After a game, if phones joined the vote with names, a small card at the bottom left asks who won. Tap one name, or several for a team or a tie, and **+ Round** for every extra match played in the same session. Each win is a point, and **Tonight's recap** crowns the champion of the night. The launcher cannot see inside a game, so results are only what you tap, and the card never gets in the way: skip it or let it fade.
+
+</div>
+
+![The Who won? card after a game, next to the Up next card](docs/who-won.png)
 
 ### More like this
 <div align="justify">
@@ -244,14 +265,30 @@ In **Settings > Library**, each pack shows its games as a row: add one with **+*
 
 Full controller support with Xbox or PlayStation prompts, and a controls list a button press away.
 
+**TV layout** shows controller hints at the bottom and, at full screen, makes everything a touch bigger. On **Auto** (Settings, General) it turns on by itself as soon as a controller or the phone remote is used, and off again after a click or a key press. **Always** and **Never** are there too.
+
+**Phone remote**: turn it on in Settings, General, and point at it for a QR code. A phone on the same Wi-Fi that scans it opens the remote and connects in one go; or open the address shown there (like `192.168.1.20/r`) and type the 4-digit code once. Upright, the phone is a TV remote: a ring to move around with **OK** in the middle, **Back**, **Favorite** and **Surprise**, **Packs** and **Games**, and **Queue**, **Settings**, **Recap** and **Controls**. Sideways, it is a controller, and its search box searches in the launcher. The voting and remote pages use port 80 when it is free, so the address needs no port number; otherwise they fall back to 8737. Two more tabs skip the moving around: **Games** lists every game with search and pack filters, and tapping one plays it right away or adds it to the queue; **Queue** shows the queue in order, to play, move up or down, remove or clear, plus the lobby music (on or off, volume, and the next track of your own mix).
+
+**Your own music mix**: drop `.mp3` or `.m4a` tracks (or any other kind Windows plays) into the `data\music` folder, or pick several files at once with **Launcher music > Choose** in Settings, General, which copies them there. The launcher then plays them as its lobby music, shuffled, one after another. **Shuffle** turns the random order on or off, and **Next** skips a track; right-clicking the music button in the header or pressing **Ctrl+N** skips too. Empty the folder to get the built-in music back.
+
+**Show on Discord** (Settings, General) shows on your Discord profile when you are picking a game or voting in the launcher, and the game and pack you are playing while a game runs. It is on from the start and can be turned off there. It needs the Discord app running on the same PC, and finds Discord within about 30 seconds if Discord is opened after the launcher.
+
 </div>
 
 ![The controls list](docs/controls.png)
 
+![The phone remote: the remote, the Games tab, a game picked, the Queue tab, and sideways as a controller](docs/phone-remote.png)
+
+![Pointing at Phone remote in Settings shows a QR code to connect a phone](docs/remote-qr.png)
+
+![The TV layout, with controller hints at the bottom](docs/tv-layout.png)
+
 ### Always up to date
 <div align="justify">
 
-Each time it opens, the launcher checks GitHub for a newer version. If there is one, it shows the highlights of what changed, then downloads it, checks it and restarts in one click. After updating, **What's new?** in **Help** shows those highlights again. Your settings and history stay. You can turn the check off in **Settings**.
+Each time it opens, the launcher checks GitHub for a newer version. If a new version ever fails to start, the previous one is put back by itself. If there is one, it shows the highlights of what changed, then downloads it, checks it and restarts in one click. After updating, **What's new?** in **Help** shows those highlights again. Your settings and history stay. You can turn the check off in **Settings**.
+
+New Jackbox packs can be recognized without a new version: the launcher also downloads a small, signed game list from this repository, and ignores any list that is not signed with the key of the launcher.
 
 </div>
 
@@ -303,8 +340,8 @@ The launcher reads the newest release from the GitHub API (`releases/latest`) an
 
 - **Tag:** a version like `v1.2.0`. A tag newer than the running version offers the update.
 - **Release title:** `v1.2.0: The Game Night & Themes Update`. The part after the colon is shown as the title of the update card and of **What's new?**.
-- **The first bullet points of the notes:** the first 6 lines that start with `- ` become the highlights. The update card shows the first 4, and **What's new?** shows all 6. Write them as `- **Name**: one short line`. **What's new?** shows the name in bold with the line under it. Keep each line short, so it fits on one line in the cards.
-- **The attached exe:** the update downloads the `.exe` attached to the release. Without one, the card points to the release page instead.
+- **The first bullet points of the notes:** the first 7 lines that start with `- ` become the highlights. The update card shows the first 4, and **What's new?** shows all 7. Write them as `- **Name**: one short line`. **What's new?** shows the name in bold with the line under it. Keep each line short, so it fits on one line in the cards.
+- **The attached exe:** the update downloads the `.exe` attached to the release (`out\Boxguy Launcher for Jackbox.exe` from `build.bat`, renamed to `Boxguy-Launcher-for-Jackbox-vX.Y.Z.exe`). Without one, the card points to the release page instead.
 
 So start the release notes with the highlights, before any other list. The built-in list in the launcher (shown before the first update check) should match them.
 
@@ -324,29 +361,49 @@ src/                      the launcher (C#, Windows Forms, Direct2D with a GDI+ 
   Theme.cs                every theme and how its colors are worked out
   Drawing.cs, Rendering.cs  text and shape helpers; drawing with Direct2D or GDI+
   Sound.cs, Controller.cs   sound effects and music; controller input
-  PhoneVoting.cs          the QR code and the small web server phones talk to
+  PhoneVoting.cs          the QR code and the small web server phones talk to (voting and the phone remote)
+  Discord.cs              Show on Discord, through the Discord app on the same PC
+  GameList.cs             the signed game list downloaded from this repository
+  SteamPlaytime.cs        reading Steam's own play time for the packs
   GameArt.cs, Native.cs, Windows.cs, Program.cs  Game artwork, Windows calls, small windows, start
 assets/                   icon, splash art, pack covers, fonts and music, all packed into the exe
 docs/                     the pictures used in this page
+  Web.cs                  the shared web client for every download
 Boxguy.csproj             project file for the .NET SDK
 build.bat                 one-click build on Windows
-build.sh                  build on Linux or macOS
+gamelist.json, .sig       packs the launcher learns about without a new version, and their signature
+tests/                    automated checks (run-tests.cmd)
+tools/sign-gamelist.ps1   signs gamelist.json (the private key never goes in this repository)
+tools/starter/            the starter: the exe that is released. It checks for .NET 10 (and installs it), then runs the launcher it carries
 ```
+
+#### Show on Discord for your own build
+
+Discord shows a program by the name of an application made in the [Discord Developer Portal](https://discord.com/developers/applications). Put its application id in `DefaultAppId` in `src/Discord.cs`, or in a file named `discord.txt` in the `data` folder, and upload an image called `boxguy` under Rich Presence, Art Assets, for the picture.
+
+#### Publishing a game list
+
+Add the new pack to `gamelist.json` in the same shape as the packs built into `Data.cs`, raise its `Version` (a date like `2026.12.20`), then sign it with `tools\sign-gamelist.ps1 -Key path\to\boxguy-gamelist-key.xml` and commit both `gamelist.json` and `gamelist.sig`. Every copy of the launcher from v1.3 on picks it up the next time it opens.
 
 ### Build on Windows
 
-1. Install the free **.NET SDK** (version 8 or newer) from [dotnet.microsoft.com/download](https://dotnet.microsoft.com/download).
+1. Install the free **.NET 10 SDK** (or newer) from [dotnet.microsoft.com/download](https://dotnet.microsoft.com/download).
 2. Download or clone this repository:
    ```bash
    git clone https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher.git
    ```
 3. Double-click `build.bat`, or run this in the repository folder:
    ```bash
-   dotnet build Boxguy.csproj -c Release -o out
+   dotnet publish Boxguy.csproj -c Release -o out\app
+   dotnet build tools\starter\Starter.csproj -c Release -o out
    ```
 4. The exe is at `out\Boxguy Launcher for Jackbox.exe`. Copy it anywhere and run it.
 
-*The first build downloads a small reference package from NuGet, so it needs the internet once. Visual Studio is not needed.*
+**How the exe is put together.** The launcher is built for .NET 10 (`out\app`). A program for .NET 10 cannot start on a PC without .NET 10, so it could never check for it or install it by itself. So the released exe starts out as a small **starter** (`tools/starter`), made for the .NET Framework that every Windows 10 and 11 PC already has, with the .NET 10 launcher packed inside. On its first start (a new download, or the first start after an update), it checks for .NET 10 and offers to install it if missing, then steps aside: the launcher takes over its file name and opens. From then on the exe *is* the launcher, with nothing in between. (Only in a folder that cannot be changed does the starter stay, keeping the launcher in `data\app`.) Still one small file, about 5 MB, without the .NET runtime inside. The launcher also runs on newer .NET when 10 is missing.
+
+**Screenshots.** Press **Ctrl+Shift+F12** in the launcher to save a picture of it to `data\shots`, exactly as it is on screen, with the box guy and a plain dark background. The pictures in `docs` are made this way.
+
+*The first build downloads the needed packages from NuGet, so it needs the internet once. Visual Studio is not needed. The same command works on Linux and macOS too (the exe still runs on Windows only).*
 
 </details>
 
@@ -359,6 +416,7 @@ All logs are in the `data` folder next to the exe.
 | :--- | :--- |
 | **A game opens its pack menu instead of the game** | Check `data\games_found.txt` to see which game folders were matched. |
 | **Phones cannot open the voting page** | Make sure the phones are on the same Wi-Fi as the PC (not a guest network). If Windows asks whether to allow the launcher on the network, allow it on private networks. |
+| **".NET 10 could not be installed"** | Click **Open the site**, get the free **.NET Desktop Runtime 10 (x64)** from Microsoft, install it, and open the launcher again. On a school or work PC, installing may need whoever runs that PC. |
 | **The update does not install** | If the exe is in a protected folder like `Program Files`, move it somewhere else, or download the new version from the [Releases](https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher/releases) page. |
 | **Animations feel slow** | Make sure **Hardware acceleration** is on in **Settings > General**. On a PC without a graphics card, turn on **Fewer animations**. The launcher also switches to lighter effects on its own on slow PCs. |
 | **Something is drawn wrong** | Turn **Hardware acceleration** off (or press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>G</kbd> to compare) and [open an issue](https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher/issues) with a screenshot of each. |
@@ -393,6 +451,9 @@ Expect rough edges. It is a personal project, tested mostly on my own PC.
 - **Jackbox Games, Inc.** made every game this launcher opens. "Jackbox", "The Jackbox Party Pack", all game names, logos, pack cover art and descriptions of their games belong to Jackbox Games, Inc. They are used here only to identify the games, in a free, non-commercial fan project, which I believe falls under fair use. If you are from Jackbox Games and want anything changed or removed, please [open an issue](https://github.com/yunvalenzuela/Boxguy-Jackbox-Launcher/issues) and I will do it.
 - **Background music:** the Fibbage 3 lobby music from The Jackbox Party Pack 4, by Jackbox Games, Inc.
 - **Supria Sans** is a typeface by Hoftype.
+- **XP background:** a free-to-reuse sky and hills picture, shown faintly behind the Windows XP theme (`assets/bg_xp.jpg`).
+- **Nunito**, the font of the phone pages, is by The Nunito Project Authors, under the SIL Open Font License (`assets/fonts/licenses/LICENSE-nunito.txt`).
 - **Theme lettering:** Press Start 2P, Share Tech Mono, Monocraft, Inter, Josefin Sans and Bebas Neue, free fonts by their authors under the SIL Open Font License, and Schoolbell, under the Apache License 2.0. Each license, with its authors, is in `assets/fonts/licenses`. Inter (ExtraBold, named Boxguy Inter) and Josefin Sans (Bold, named Midnight Deco, since Josefin Sans is a Reserved Font Name) are included as fixed cuts of their variable fonts, and Monocraft as a subset of the letters the launcher uses. The XP theme letters in Franklin Gothic Medium and Tahoma, which come with Windows.
+- Player rankings used for popularity come from community votes on [unduel.com](https://unduel.com).
 
 Please support Jackbox by buying their games: https://www.jackboxgames.com

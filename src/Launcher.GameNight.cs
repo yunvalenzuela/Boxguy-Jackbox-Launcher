@@ -43,7 +43,7 @@ namespace JackboxPartyLauncher
                 l = l.Replace("**", "").Replace("__", "").Replace("`", "");
                 if (l.Length < 3) continue;
                 res.Add(l);
-                if (res.Count == 6) break;
+                if (res.Count == 7) break;
             }
             return res.Count == 0 ? null : string.Join("\n", res);
         }
@@ -63,12 +63,8 @@ namespace JackboxPartyLauncher
                 string tag = null, url = null, exeUrl = null, relTitle = null, relNotes = null;
                 try
                 {
-                    ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2, which GitHub requires
-                    var rq = (HttpWebRequest)WebRequest.Create(ReleasesApi);
-                    rq.UserAgent = "Boxguy-Launcher/" + MyVer; rq.Accept = "application/vnd.github+json"; rq.Timeout = 8000; rq.ReadWriteTimeout = 8000;
-                    using (var rs = rq.GetResponse()) using (var sr = new StreamReader(rs.GetResponseStream(), Encoding.UTF8))
                     {
-                        var body = sr.ReadToEnd();
+                        var body = Web.Text(ReleasesApi, "Boxguy-Launcher/" + MyVer, "application/vnd.github+json");
                         var mt = System.Text.RegularExpressions.Regex.Match(body, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
                         var mu = System.Text.RegularExpressions.Regex.Match(body, "\"html_url\"\\s*:\\s*\"(https://github\\.com/[^\"]+/releases/[^\"]+)\"");
                         if (mt.Success) tag = mt.Groups[1].Value;
@@ -83,7 +79,7 @@ namespace JackboxPartyLauncher
                         if (mb.Success) try { relNotes = NoteHighlights(System.Text.RegularExpressions.Regex.Unescape(mb.Groups[1].Value)); } catch { }
                     }
                 }
-                catch (Exception ex) { Paths.Trace("update check: " + ex.GetType().Name); }
+                catch (Exception ex) { Paths.Trace("update check: " + ex.GetType().Name + " " + ex.Message); }
                 try
                 {
                     BeginInvoke(new Action(() =>
@@ -91,7 +87,7 @@ namespace JackboxPartyLauncher
                         if (tag == null) return; // offline or GitHub busy: try again next time the launcher opens
                         prefs.UpdateCheckedAt = DateTime.UtcNow.Ticks; prefs.UpdateSeen = tag; prefs.UpdateUrl = url; prefs.UpdateExe = exeUrl; prefs.UpdateTitle = relTitle; prefs.UpdateNotes = relNotes; prefs.Save();
                         Paths.Trace("update check: newest is " + tag + (UpdateNewer() ? " (newer)" : "") + (exeUrl != null ? ", exe attached" : ", no exe attached"));
-                        if (UpdateNewer()) { if (prefs.UpdateOffered != tag && !pollOpen && !settingsOpen && !quitAsk && welcPage < 0 && tourStep < 0) OpenUpdateCard(); else ShowToast("Boxguy Launcher " + tag + " is out"); }
+                        if (UpdateNewer()) { if (prefs.UpdateOffered != tag && !pollOpen && !settingsOpen && !quitAsk && welcPage < 0 && tourStep < 0) OpenUpdateCard(); else if (!FailedBefore(tag)) ShowToast("Boxguy Launcher " + tag + " is out"); }
                         settingsDirty = true; FullFor(400); Invalidate();
                     }));
                 }
@@ -367,7 +363,7 @@ namespace JackboxPartyLauncher
         }
         static float queueH = 470; // fitted to how many games are queued (set while drawing)
         static RectangleF QueueBox { get { return new RectangleF((W - 560) / 2f, Math.Max(16, (H - queueH) / 2f), 560, queueH); } }
-        RectangleF QueueRowR(int i) { var b = QueueBox; return new RectangleF(b.X + 24, b.Y + 70 + i * 47, b.Width - 48, 42); }
+        RectangleF QueueRowR(int i) { var b = QueueBox; return new RectangleF(b.X + 24, b.Y + QueueListTop + i * 47, b.Width - 48, 42); }
         static readonly string[] QueueLabels = { "PLAY NEXT", "CLEAR", "CLOSE" };
         RectangleF QueueBtn(int i)
         {
@@ -402,7 +398,7 @@ namespace JackboxPartyLauncher
             double qnow = clock.Elapsed.TotalMilliseconds;
             bool closingQ = !queueOpen && qnow - queueClosedAt < CardOutMs;
             if (!queueOpen && !closingQ) return;
-            { int qn = QueueItems().Count; int rows = Math.Min(7, qn); queueH = 70 + Math.Max(rows, 2) * 47 + (qn > 7 ? 18 : 0) + 22 + 70; }
+            { int qn = QueueItems().Count; int rows = Math.Min(7, qn); LayoutPlaylistChips(); queueH = QueueListTop + Math.Max(rows, 2) * 47 + (qn > 7 ? 18 : 0) + 22 + 70; }
             float a = closingQ ? 1 - Draw.EaseOut(Draw.Clamp01((float)(qnow - queueClosedAt) / CardOutMs)) : Draw.EaseOut(Draw.Clamp01((float)(qnow - queueAt) / CardInMs));
             if (closingQ) FullFor(60);
             DrawDim(g, a);
@@ -420,7 +416,14 @@ namespace JackboxPartyLauncher
             }
             var q = QueueItems();
             Draw.Center(g, fDetailTitle, "GAME NIGHT QUEUE", C.A(Color.White, a), new RectangleF(box.X, box.Y + 16, box.Width, 40));
-            if (q.Count == 0) Draw.Center(g, fSmall, "Nothing queued. Use the list button on a game row, or Ctrl + Q.", C.A(C.Muted, a), new RectangleF(box.X, box.Y + 100, box.Width, 24));
+            DrawPlaylistChips(g, a);
+            if (q.Count == 0)
+            {
+                var er = new RectangleF(box.X + 24, box.Y + QueueListTop, box.Width - 48, 2 * 47 - 5);
+                using (var p = Draw.RR(er, 12)) using (var pen = new Pen(C.A(C.T(Color.FromArgb(90, 80, 130)), a), 1.5f) { DashStyle = DashStyle.Dash }) g.DrawPath(pen, p);
+                Draw.Center(g, fChip, "Nothing queued yet", C.A(Color.White, a), new RectangleF(er.X, er.Y + er.Height / 2 - fChip.LineH - 1, er.Width, fChip.LineH));
+                Draw.Center(g, fCaption2, padNav ? "Pick a playlist above, or hold X on a game to queue it" : "Pick a playlist above, or Ctrl + Q on a game to queue it", C.A(C.Muted, a), new RectangleF(er.X, er.Y + er.Height / 2 + 3, er.Width, fCaption2.LineH));
+            }
             for (int i = 0; i < q.Count && i < 7; i++)
             {
                 var r = QueueRowR(i);
@@ -471,12 +474,18 @@ namespace JackboxPartyLauncher
             var q = QueueItems();
             for (int i = 0; i < q.Count && i < 7; i++) for (int k = 0; k < 3; k++) if (QueueRowBtn(i, k).Contains(pt)) return "r" + i + ":" + k;
             for (int i = 0; i < QueueLabels.Length; i++) if (QueueBtn(i).Contains(pt)) return "b" + i;
+            for (int i = 0; i < plChips.Count; i++)
+            {
+                if (plChips[i].Del.Contains(pt)) return "d" + i;
+                if (plChips[i].R.Contains(pt)) return "p" + i;
+            }
             return null;
         }
         void QueueAct(string id)
         {
             if (id == null) return;
             var q = QueueItems();
+            if (id[0] == 'p' || id[0] == 'd') { PlaylistAct(id[0] == 'd', int.Parse(id.Substring(1))); return; }
             if (id[0] == 'b')
             {
                 int i = id[1] - '0';
@@ -498,6 +507,129 @@ namespace JackboxPartyLauncher
             }
             queueVer++; prefs.Save(); FullFor(300);
         }
+        // ---- playlists (v1.3): ready-made queues worked out from the library and play history, plus queues saved by
+        // name. They sit as chips across the top of the queue card; one click replaces the queue with that list.
+        sealed class PlChip { public string Label; public int Kind, Index; public RectangleF R, Del; } // kind 0 auto, 1 saved, 2 save button
+        readonly List<PlChip> plChips = new List<PlChip>(); string plMsg; double plMsgAt;
+        void PlSay(string m) { plMsg = m.ToUpperInvariant(); plMsgAt = clock.Elapsed.TotalMilliseconds; FullFor(300); }
+        static float QueueListTop = 70;
+        static readonly string[] AutoPlaylists = { "WARM UP", "MIXED NIGHT", "FORGOTTEN FAVORITES", "BIG GROUP" };
+        void LayoutPlaylistChips()
+        {
+            plChips.Clear();
+            var box = QueueBox; float x0 = box.X + 24, maxW = box.Width - 48, x = 0, y = box.Y + 86, h = 26, gap = 6; int row = 0;
+            var list = new List<PlChip>();
+            for (int i = 0; i < AutoPlaylists.Length; i++) list.Add(new PlChip { Label = AutoPlaylists[i], Kind = 0, Index = i });
+            if (prefs.SavedQueues != null) for (int i = 0; i < prefs.SavedQueues.Count; i++) list.Add(new PlChip { Label = prefs.SavedQueues[i].Name.ToUpperInvariant(), Kind = 1, Index = i });
+            if (prefs.Queue != null && prefs.Queue.Count > 0 && (prefs.SavedQueues == null || prefs.SavedQueues.Count < 6)) list.Add(new PlChip { Label = "+ SAVE THIS QUEUE", Kind = 2 });
+            var rows = new List<List<PlChip>> { new List<PlChip>() };
+            foreach (var c in list)
+            {
+                float w = Draw.W(null, fBadge, c.Label) + 24 + (c.Kind == 1 ? 18 : 0);
+                if (x > 0 && x + w > maxW) { row++; x = 0; rows.Add(new List<PlChip>()); }
+                c.R = new RectangleF(x, y + row * (h + gap), w, h); x += w + gap; rows[row].Add(c);
+            }
+            foreach (var rw in rows)
+            {
+                if (rw.Count == 0) continue;
+                float off = x0 + (maxW - rw[rw.Count - 1].R.Right) / 2; // each row centered
+                foreach (var c in rw) { c.R.X += off; if (c.Kind == 1) c.Del = new RectangleF(c.R.Right - 22, c.R.Y + 3, 20, c.R.Height - 6); plChips.Add(c); }
+            }
+            QueueListTop = 86 + rows.Count * (h + gap) + 12;
+        }
+        void DrawPlaylistChips(Gfx g, float a)
+        {
+            var box = QueueBox;
+            // a playlist's result is said here, in the card (a toast would sit behind it)
+            bool said = plMsg != null && clock.Elapsed.TotalMilliseconds - plMsgAt < 2800;
+            if (said) FullFor(200);
+            Draw.Center(g, fCaption2, said ? plMsg : "PLAYLISTS", C.A(said ? C.Yellow : C.Muted, a), new RectangleF(box.X, box.Y + 64, box.Width, fCaption2.LineH));
+            for (int i = 0; i < plChips.Count; i++)
+            {
+                var c = plChips[i]; bool hv = queueOver == "p" + i, dh = queueOver == "d" + i;
+                var fill = c.Kind == 2 ? (hv ? C.Teal : C.T(Color.FromArgb(40, 80, 90))) : hv ? C.T(Color.FromArgb(92, 80, 140)) : C.T(Color.FromArgb(56, 46, 92));
+                using (var p = Draw.RR(c.R, c.R.Height / 2)) using (var b = new SolidBrush(C.A(fill, a))) g.FillPath(b, p);
+                var lr = c.Kind == 1 ? new RectangleF(c.R.X, c.R.Y, c.R.Width - 16, c.R.Height) : c.R;
+                Draw.Center(g, fBadge, c.Label, C.A(c.Kind == 2 && hv ? C.Ink : c.Kind == 2 ? C.Teal : Color.White, a), new RectangleF(lr.X, lr.Y + 0.5f, lr.Width, lr.Height));
+                if (c.Kind == 1)
+                {
+                    float cx = c.Del.X + c.Del.Width / 2 - 2, cy = c.Del.Y + c.Del.Height / 2;
+                    using (var pen = new Pen(C.A(dh ? C.Pink : Color.White, a * (dh ? 1f : 0.5f)), 1.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    { g.DrawLine(pen, cx - 3.5f, cy - 3.5f, cx + 3.5f, cy + 3.5f); g.DrawLine(pen, cx + 3.5f, cy - 3.5f, cx - 3.5f, cy + 3.5f); }
+                }
+            }
+        }
+        // every game players could pick tonight: installed, not hidden, family mode respected
+        List<Item> PlayableItems()
+        {
+            var res = new List<Item>();
+            for (int pi = 0; pi < packs.Length; pi++)
+            {
+                var p = packs[pi]; if (!p.Installed || (prefs.FamilyFriendly && IsNaughty(p))) continue;
+                for (int gi = 0; gi < p.Games.Length; gi++) { var gm = p.Games[gi]; if (RowHidden(p, gm)) continue; string k = FavKey(p, gm); res.Add(new Item { P = p, G = gm, PI = pi, GI = gi, Key = "g:" + k, FavKey = k }); }
+            }
+            return res;
+        }
+        List<string> MakePlaylist(int kind)
+        {
+            var all = PlayableItems().OrderBy(x => rng.Next()).ToList();
+            var fit = all.Where(it => Fits(it.G)).ToList(); if (fit.Count < 3) fit = all;
+            Func<Item, int> mins = it => it.G.Minutes > 0 ? it.G.Minutes : 15;
+            var pick = new List<Item>();
+            switch (kind)
+            {
+                case 0: // warm up: three short games that fit the room
+                    pick = fit.Where(it => mins(it) <= 15).Take(3).ToList(); if (pick.Count < 3) pick = fit.OrderBy(mins).Take(3).ToList(); break;
+                case 1: // mixed night: about an hour and a half, never the same category twice in a row
+                    {
+                        int total = 0; string lastG = null;
+                        foreach (var it in fit) { if (total >= 90 || pick.Count >= 7) break; if (it.G.Genre != null && it.G.Genre == lastG) continue; pick.Add(it); total += mins(it); lastG = it.G.Genre; }
+                        break;
+                    }
+                case 2: // forgotten favorites: played a few times, but not in the last three weeks, most played first
+                    {
+                        long cut = DateTime.UtcNow.AddDays(-21).Ticks;
+                        Func<Item, int> plays = it => { int n; return prefs.Plays != null && prefs.Plays.TryGetValue(it.FavKey, out n) ? n : 0; };
+                        Func<Item, long> last = it => { long t; return prefs.LastPlayed != null && prefs.LastPlayed.TryGetValue(it.FavKey, out t) ? t : 0; };
+                        pick = all.Where(it => plays(it) >= 2 && last(it) < cut).OrderByDescending(plays).Take(5).ToList();
+                        break;
+                    }
+                case 3: // big group: games for 8 players or more
+                    pick = all.Where(it => it.G.PMax >= 8).Take(5).ToList(); break;
+            }
+            return pick.Select(it => it.FavKey).ToList();
+        }
+        void PlaylistAct(bool delete, int i)
+        {
+            if (i < 0 || i >= plChips.Count) return;
+            var c = plChips[i];
+            if (c.Kind == 1 && delete)
+            {
+                if (c.Index < prefs.SavedQueues.Count) { string nm = prefs.SavedQueues[c.Index].Name; prefs.SavedQueues.RemoveAt(c.Index); PlSay(nm + " deleted"); Sfx.Play("favoff"); prefs.Save(); }
+                FullFor(300); return;
+            }
+            if (c.Kind == 2)
+            {
+                // named after the day, like "Saturday night", with a number when that name is taken
+                string baseName = DateTime.Now.DayOfWeek + " night", nm = baseName; int n = 2;
+                while (prefs.SavedQueues.Any(sq => string.Equals(sq.Name, nm, StringComparison.OrdinalIgnoreCase))) nm = baseName + " " + n++;
+                prefs.SavedQueues.Add(new SavedQueue { Name = nm, Keys = new List<string>(prefs.Queue) });
+                prefs.Save(); PlSay("Saved as " + nm); Sfx.Play("favon"); FullFor(300); return;
+            }
+            var keys = c.Kind == 0 ? MakePlaylist(c.Index) : new List<string>(c.Index < prefs.SavedQueues.Count ? prefs.SavedQueues[c.Index].Keys : new List<string>());
+            if (keys.Count == 0)
+            {
+                PlSay(c.Kind == 0 && c.Index == 2 ? "No forgotten favorites yet: play more and check back" : "Nothing in that playlist can be played here");
+                Sfx.Play("nope"); return;
+            }
+            if (prefs.Queue == null) prefs.Queue = new List<string>();
+            prefs.Queue.Clear(); prefs.Queue.AddRange(keys.Take(12));
+            queueVer++; prefs.Save(); queueRow = -1;
+            int got = QueueItems().Count;
+            PlSay(c.Label + ": " + got + (got == 1 ? " game" : " games") + " queued" + (c.Kind == 0 && c.Index != 2 ? ". Click again for a new mix" : ""));
+            Sfx.Play("swoosh"); FullFor(400);
+        }
+
         // keys and controller for both queue cards; true when one of them took the key
         bool QueueKey(Keys k)
         {
@@ -584,7 +716,17 @@ namespace JackboxPartyLauncher
             }
             FullFor(300);
         }
-        static string ExePathNow { get { return Path.GetFullPath(Assembly.GetEntryAssembly().Location); } } // the launcher exe itself (under Mono the process is mono)
+        // the exe people run and the updater replaces: the starter (v1.3), which says where it is; without it, this exe
+        static string ExePathNow
+        {
+            get
+            {
+                string s = null; try { s = Environment.GetEnvironmentVariable("BOXGUY_EXE"); } catch { }
+                return Path.GetFullPath(!string.IsNullOrEmpty(s) && File.Exists(s) ? s : Environment.ProcessPath ?? Application.ExecutablePath);
+            }
+        }
+        // the starter shows this file while it installs .NET 10 for a new version, so the wait is not taken as a failed start
+        static string UpdateWaitFile { get { return Path.Combine(Paths.Data, "update_wait.txt"); } }
         void StartUpdate()
         {
             string url = prefs.UpdateExe, want = prefs.UpdateSeen;
@@ -596,23 +738,21 @@ namespace JackboxPartyLauncher
                 string tmp = exe + ".download", old = exe + ".old", err = null;
                 try
                 {
-                    ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
-                    var rq = (HttpWebRequest)WebRequest.Create(url);
-                    rq.UserAgent = "Boxguy-Launcher/" + MyVer; rq.Timeout = 15000; rq.ReadWriteTimeout = 15000; rq.AllowAutoRedirect = true;
-                    using (var rs = (HttpWebResponse)rq.GetResponse())
-                    using (var src = rs.GetResponseStream())
+                    using (var rs = Web.Get(url, "Boxguy-Launcher/" + MyVer))
+                    using (var src = Web.Body(rs))
                     using (var dst = File.Create(tmp))
                     {
-                        long total = rs.ContentLength, got = 0; var buf = new byte[65536]; int n;
+                        long total = rs.Content.Headers.ContentLength ?? -1, got = 0; var buf = new byte[65536]; int n;
                         while ((n = src.Read(buf, 0, buf.Length)) > 0) { dst.Write(buf, 0, n); got += n; if (total > 0) updProgress = (float)got / total; }
                     }
                     // is it really a newer Boxguy Launcher? (a Windows program with this launcher's name, of the release's version)
                     if (new FileInfo(tmp).Length < 500 * 1024) throw new Exception("the download was too small");
                     using (var f = File.OpenRead(tmp)) { if (f.ReadByte() != 'M' || f.ReadByte() != 'Z') throw new Exception("the download was not a program"); }
-                    var an = AssemblyName.GetAssemblyName(tmp);
+                    // read from the version stamped in the exe (the exe starts .NET, it is not a .NET file itself)
+                    var fv = FileVersionInfo.GetVersionInfo(tmp);
                     var wantV = Ver(want);
-                    if (FileVersionInfo.GetVersionInfo(tmp).ProductName != "Boxguy Launcher for Jackbox") throw new Exception("the download was a different program"); // the name stamped in the exe (the file name can differ)
-                    if (wantV != null && new Version(an.Version.Major, an.Version.Minor, Math.Max(0, an.Version.Build)) < wantV) throw new Exception("the download was an older version");
+                    if (fv.ProductName != "Boxguy Launcher for Jackbox") throw new Exception("the download was a different program"); // the name stamped in the exe (the file name can differ)
+                    if (wantV != null && new Version(fv.FileMajorPart, fv.FileMinorPart, fv.FileBuildPart) < wantV) throw new Exception("the download was an older version");
                     // swap: the running exe steps aside, the new one takes its name
                     if (File.Exists(old)) File.Delete(old);
                     File.Move(exe, old);
@@ -632,8 +772,7 @@ namespace JackboxPartyLauncher
                         t2.Tick += (s2, e2) =>
                         {
                             t2.Stop();
-                            try { Process.Start(new ProcessStartInfo(exe, "--updated") { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) }); } catch { }
-                            Application.Exit();
+                            StartUpdatedAndWatch(exe, old, want);
                         };
                         t2.Start();
                     }));
@@ -642,8 +781,64 @@ namespace JackboxPartyLauncher
             }) { IsBackground = true, Name = "update download" };
             th.Start();
         }
+        // ---- update rollback: the old launcher stays (hidden) until the new one says it started properly. If the new one
+        // closes or crashes first, or never says so within a minute, the old exe takes its name back and starts again,
+        // so a broken update never leaves anyone without a launcher.
+        static string UpdateOkFile { get { return Path.Combine(Paths.Data, "update_ok.txt"); } }
+        static string UpdateFailedFile { get { return Path.Combine(Paths.Data, "update_failed.txt"); } }
+        void StartUpdatedAndWatch(string exe, string old, string want)
+        {
+            try { if (File.Exists(UpdateOkFile)) File.Delete(UpdateOkFile); } catch { }
+            Process p = null;
+            try { p = Process.Start(new ProcessStartInfo(exe, "--updated") { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) }); } catch (Exception ex) { Paths.Log(ex, "start updated"); }
+            try { Hide(); } catch { }
+            new System.Threading.Thread(() =>
+            {
+                bool ok = false; var sw = Stopwatch.StartNew();
+                while (sw.Elapsed.TotalSeconds < 60 || (File.Exists(UpdateWaitFile) && sw.Elapsed.TotalMinutes < 20))
+                {
+                    System.Threading.Thread.Sleep(500);
+                    if (File.Exists(UpdateOkFile)) { ok = true; break; }
+                    // the starter of the new version hands over to the launcher and closes: a closed process alone is no
+                    // failure, so the new version gets 20 more seconds to say it started
+                    try { if (p == null || (p.HasExited && (p.ExitCode != 0 ? sw.Elapsed.TotalSeconds > 2 : (DateTime.Now - p.ExitTime).TotalSeconds > 20))) break; } catch { }
+                }
+                if (!ok && File.Exists(UpdateOkFile)) ok = true; // said so just as it closed
+                if (!ok)
+                {
+                    Paths.Trace("update: " + want + " did not start properly, putting the previous version back");
+                    try { if (p != null && !p.HasExited) { p.Kill(); p.WaitForExit(5000); } } catch { }
+                    try
+                    {
+                        string bad = exe + ".failed";
+                        if (File.Exists(bad)) File.Delete(bad);
+                        if (File.Exists(exe)) File.Move(exe, bad);
+                        File.Move(old, exe);
+                        File.WriteAllText(UpdateFailedFile, want ?? "");
+                        Process.Start(new ProcessStartInfo(exe, "--rolledback") { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) });
+                    }
+                    catch (Exception ex) { Paths.Log(ex, "update rollback"); }
+                }
+                try { BeginInvoke(new Action(() => Application.Exit())); } catch { Environment.Exit(0); }
+            }) { IsBackground = true, Name = "update watch" }.Start();
+        }
+        // called by a freshly updated launcher once it is up and drawing: the old one may close now
+        void SayUpdateStarted()
+        {
+            try { File.WriteAllText(UpdateOkFile, MyVer.ToString()); } catch { }
+            CleanOldExe(); // the old one leaves once it reads the file; its exe goes a moment later
+        }
+        static bool FailedBefore(string tag) { try { return File.Exists(UpdateFailedFile) && File.ReadAllText(UpdateFailedFile).Trim() == tag; } catch { return false; } }
+        static bool HasArg(string a) { try { foreach (var x in Environment.GetCommandLineArgs()) if (x == a) return true; } catch { } return false; }
+
         // the old exe from an update is removed a little after start (the old launcher may still be closing)
         public static void CleanOldExeAtStart()
+        {
+            if (HasArg("--updated")) return; // kept until this version says it started (SayUpdateStarted)
+            try { if (!HasArg("--rolledback") && File.Exists(ExePathNow + ".failed")) File.Delete(ExePathNow + ".failed"); } catch { }
+            CleanOldExe();
+        }
+        static void CleanOldExe()
         {
             if (Type.GetType("Mono.Runtime") != null) return;
             new System.Threading.Thread(() =>
@@ -652,6 +847,13 @@ namespace JackboxPartyLauncher
                 {
                     string old = ExePathNow + ".old";
                     for (int i = 0; i < 10 && File.Exists(old); i++) { try { File.Delete(old); } catch { System.Threading.Thread.Sleep(1000); } }
+                    // the starter that brought this version (it steps aside as "<exe>.starter"), and the launcher copy an
+                    // earlier starter kept in data\app, when this launcher does not run from there
+                    string st = ExePathNow + ".starter";
+                    for (int i = 0; i < 10 && File.Exists(st); i++) { try { File.Delete(st); } catch { System.Threading.Thread.Sleep(1000); } }
+                    string app = Path.Combine(Paths.Data, "app");
+                    if (Directory.Exists(app) && !string.Equals(Path.GetDirectoryName(Path.GetFullPath(Environment.ProcessPath ?? "")), Path.GetFullPath(app), StringComparison.OrdinalIgnoreCase))
+                        try { Directory.Delete(app, true); } catch { }
                 }
                 catch { }
             }) { IsBackground = true, Name = "update cleanup" }.Start();

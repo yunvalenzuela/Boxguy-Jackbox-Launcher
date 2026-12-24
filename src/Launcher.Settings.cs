@@ -1145,7 +1145,8 @@ namespace JackboxPartyLauncher
                     if (b.Categories != null) File.WriteAllText(Paths.CategoriesFile, b.Categories);
                     prefs = Prefs.Load(); // anything saved before the restart keeps the restored data
                     Paths.Trace("restored a backup from " + (b.Made ?? "?"));
-                    Application.Restart();
+                    try { Process.Start(new ProcessStartInfo(ExePathNow) { UseShellExecute = true, WorkingDirectory = Paths.Base }); } catch { } // through the starter, like a normal start
+                    closing = true; Application.Exit();
                 }
                 catch (Exception ex) { Paths.Log(ex, "restore"); Msg("Could not restore that backup.", false); }
             });
@@ -1236,7 +1237,7 @@ namespace JackboxPartyLauncher
                 }
             }
             string pl = prefs.StartPlayers == 0 ? "LAST TIME" : prefs.StartPlayers < 0 ? "ANY" : prefs.StartPlayers + (prefs.StartPlayers == 1 ? " PLAYER" : " PLAYERS");
-            Draw.Center(g, fLabel, pl, C.A(Color.White, a), new RectangleF(gb["g:pl:-"].Right, gb["g:pl:-"].Y, gb["g:pl:+"].X - gb["g:pl:-"].Right, 30));
+            Draw.Center(g, fLabel, pl, C.A(Color.White, a), new RectangleF(gb["g:pl:-"].Right, gb["g:pl:-"].Y, gb["g:pl:+"].X - gb["g:pl:-"].Right, gb["g:pl:-"].Height));
             toggle("g:splash", 0, 4, "Splash art", !prefs.SkipSplash);
             toggle("g:upd", 0, 5, "Check for updates", !prefs.NoUpdateCheck);
             { string us = UpdateNote(); if (us != null) { var ctl = CardCtl(0, 5); Draw.Right(g, fCaption2, us, C.A(UpdateNewer() ? C.Yellow : C.Muted, a), ctl.Right - 92, ctl.Y + (ctl.Height - fCaption2.LineH) / 2); } }
@@ -1252,6 +1253,8 @@ namespace JackboxPartyLauncher
             Seg(g, "g:miss:1", gb["g:miss:1"], "HIDE", prefs.HideMissing, a);
             toggle("g:logo", 1, 2, "Skip game intro", prefs.SkipLogo);
             toggle("g:recs", 1, 3, "Good for tonight", prefs.Recs);
+            toggle("g:disc", 1, 4, "Show on Discord", prefs.Discord && DiscordPresence.Ready);
+            if (!DiscordPresence.Ready) { var ctl = CardCtl(1, 4); Draw.Right(g, fCaption2, "needs an app id", C.A(C.Muted, a), ctl.Right - 92, ctl.Y + (ctl.Height - fCaption2.LineH) / 2); }
             {
                 // a small (i) beside the card title: point at it to see how the launcher finds games and keeps its files
                 var ir = GamesInfoR; bool on = gamesInfoHover;
@@ -1278,25 +1281,67 @@ namespace JackboxPartyLauncher
             };
             slider("g:sfx", 0, "Sound effects", 100 - prefs.SfxCut);
             slider("g:mus", 1, "Music", 100 - prefs.MusicCut);
-            name(2, 2, "Launcher music", !HasMusic ? "No music file yet" : string.IsNullOrEmpty(prefs.MusicFile) ? "Fibbage 3 lobby music" : "Your own music");
-            Btn(g, "g:music", gb["g:music"], "CHOOSE", false, a);
-            Btn(g, "g:music0", gb["g:music0"], "RESET", false, a);
+            if (music != null && music.IsPlaylist)
+            {
+                // their own mix from data\music: shuffle on or off, and skip to the next track
+                name(2, 2, "Launcher music", music.TrackCount + (music.TrackCount == 1 ? " track" : " tracks") + (music.Title != null ? ": " + music.Title : ""));
+                Seg(g, "g:music", gb["g:music"], "SHUFFLE", !prefs.MusicNoShuffle, a);
+                Btn(g, "g:music0", gb["g:music0"], "NEXT", false, a);
+            }
+            else
+            {
+                name(2, 2, "Launcher music", !HasMusic ? "No music file yet" : string.IsNullOrEmpty(prefs.MusicFile) ? "Fibbage 3 lobby music" : "Your own music");
+                Btn(g, "g:music", gb["g:music"], "CHOOSE", false, a);
+                Btn(g, "g:music0", gb["g:music0"], "RESET", false, a);
+            }
 
             // ---- extras
             card(3, "DISPLAY AND EXTRAS");
-            rule(3, 6);
+            rule(3, 8);
             name(3, 0, "Controller", prefs.PadStyle == 0 ? (PadIsSony ? "PlayStation pad found" : "showing Xbox") : null);
             string[] pads = { "AUTO", "XBOX", "PS" };
             for (int i = 0; i < 3; i++) Seg(g, "g:pad:" + i, gb["g:pad:" + i], pads[i], prefs.PadStyle == i, a);
             name(3, 1, "Launcher size", null);
             string[] tsz = { "TINY", "NORMAL", "BIG", "CHONKY" };
             for (int i = 0; i < 4; i++) Seg(g, "g:ts:" + i, gb["g:ts:" + i], tsz[i], prefs.TextSize == TextSizeAt[i], a);
-            toggle("motion", 3, 2, "Fewer animations", prefs.LessMotion);
-            toggle("jump", 3, 3, "Goodbye kiss", !prefs.NoGoodbyeJump);
-            toggle("g:fam", 3, 4, "Hide NSFW games", prefs.FamilyFriendly);
-            toggle("g:gpu", 3, 5, "Hardware acceleration", CardOnForSettings);
-            if (noGpu && this.card == null) { var ctl = CardCtl(3, 5); Draw.Right(g, fCaption2, "no graphics card found", C.A(C.Muted, a), ctl.Right - 92, ctl.Y + (ctl.Height - fCaption2.LineH) / 2); }
+            name(3, 2, "TV layout", prefs.TvMode == 0 ? (tvOn ? "on: controller in use" : "on with a controller") : null);
+            string[] tvs = { "AUTO", "ALWAYS", "NEVER" };
+            for (int i = 0; i < 3; i++) Seg(g, "g:tv:" + i, gb["g:tv:" + i], tvs[i], prefs.TvMode == i, a);
+            toggle("motion", 3, 3, "Fewer animations", prefs.LessMotion);
+            toggle("jump", 3, 4, "Goodbye kiss", !prefs.NoGoodbyeJump);
+            toggle("g:fam", 3, 5, "Hide NSFW games", prefs.FamilyFriendly);
+            toggle("g:gpu", 3, 6, "Hardware acceleration", CardOnForSettings);
+            toggle("g:remote", 3, 7, "Phone remote", prefs.PhoneRemote);
+            if (prefs.PhoneRemote) { string rs = RemoteNote(); if (rs != null) { var ctl = CardCtl(3, 7); Draw.Right(g, fCaption2, rs, C.A(C.Yellow, a), ctl.Right - 92, ctl.Y + (ctl.Height - fCaption2.LineH) / 2); } }
+            if (noGpu && this.card == null) { var ctl = CardCtl(3, 6); Draw.Right(g, fCaption2, "no graphics card found", C.A(C.Muted, a), ctl.Right - 92, ctl.Y + (ctl.Height - fCaption2.LineH) / 2); }
             if (gamesInfoHover) DrawGamesInfo(g, a);
+            if (prefs.PhoneRemote && (remoteQrHover || (padNav && setFocus == "g:remote")) && RemoteNote() != null) DrawRemoteQr(g, a);
+        }
+
+        // ---- Phone remote: a QR code to scan, which opens the remote and connects it with the code in one go
+        bool remoteQrHover; Bitmap remoteQr; string remoteQrKey;
+        void DrawRemoteQr(Gfx g, float a)
+        {
+            var ctl = CardCtl(3, 7);
+            const float w = 270, pad = 16, qs = 168;
+            string addr = poll.Url.Substring(7) + "/r", code = poll.RemoteCode;
+            float h = pad + fLabel.LineH + 10 + qs + 12 + fChip.LineH + 2 + fCaption2.LineH + pad;
+            var r = new RectangleF(ctl.Right - w, ctl.Y - h - 8, w, h);
+            using (var p = Draw.RR(Draw.Grow(r, 1.02f), 16)) using (var b = new SolidBrush(C.A(C.T(Color.FromArgb(90, 0, 0, 0)), a))) g.FillPath(b, p);
+            using (var p = Draw.RR(r, 14))
+            {
+                using (var b = new SolidBrush(C.A(C.T(Color.FromArgb(48, 36, 88)), a))) g.FillPath(b, p);
+                using (var pen = new Pen(C.A(C.Yellow, a), 1.4f)) g.DrawPath(pen, p);
+            }
+            Draw.Center(g, fLabel, "SCAN TO CONNECT A PHONE", C.A(C.Yellow, a), new RectangleF(r.X, r.Y + pad, r.Width, fLabel.LineH));
+            var sq = new RectangleF(r.X + (r.Width - qs) / 2, r.Y + pad + fLabel.LineH + 10, qs, qs);
+            using (var p = Draw.RR(sq, 10)) using (var b = new SolidBrush(C.A(Color.White, a))) g.FillPath(b, p);
+            string url = poll.Url + "/r#" + code, key = url + "|" + scale;
+            if (remoteQr == null || remoteQrKey != key) { if (remoteQr != null) remoteQr.Dispose(); remoteQr = MakeQr(url, qs - 16); remoteQrKey = key; }
+            if (remoteQr != null) Draw.ImageAt(g, remoteQr, (float)Math.Round(sq.X + (sq.Width - remoteQr.Width / scale) / 2), (float)Math.Round(sq.Y + (sq.Height - remoteQr.Height / scale) / 2), a);
+            float y = sq.Bottom + 12;
+            Draw.Center(g, fChip, addr, C.A(Color.White, a), new RectangleF(r.X, y, r.Width, fChip.LineH));
+            Draw.Center(g, fCaption2, "or open that address and type " + code, C.A(C.Soft, a), new RectangleF(r.X, y + fChip.LineH + 2, r.Width, fCaption2.LineH));
         }
 
         RectangleF GamesInfoR { get { var c = CardR(1); float tw = Draw.W(null, fLabel, "YOUR GAMES"); return new RectangleF(c.X + 16 + tw + 8, c.Y + 12 + fLabel.LineH / 2 - 8.5f, 17, 17); } } // just after the card title, centered on it
@@ -1498,7 +1543,9 @@ namespace JackboxPartyLauncher
                     case Keys.Up: along = cur.Y - r.Bottom + 1; side = Math.Abs(x - cx); if (y >= cy) continue; break;
                     default: along = r.Y - cur.Bottom + 1; side = Math.Abs(x - cx); if (y <= cy) continue; break;
                 }
-                float d = Math.Max(0, along) + side * 2.2f;
+                // up and down go to the nearest row first: a narrower control just below (Launcher size's four
+                // buttons under Controller's three) must not lose to a same-width one two rows down
+                float d = Math.Max(0, along) * (k == Keys.Up || k == Keys.Down ? 3f : 1f) + side * 2.2f;
                 if (d < bd) { bd = d; best = c.Key; }
             }
             if (best != null)
@@ -1715,8 +1762,7 @@ namespace JackboxPartyLauncher
                 string hit = null, hitName = null; bool failed = false; var options = new List<KeyValuePair<string, string>>();
                 try
                 {
-                    try { System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072; } catch { }
-                    using (var wc = new System.Net.WebClient { Encoding = Encoding.UTF8 })
+                    using (var wc = new WebGet())
                         foreach (var n in names)
                         {
                             wc.Headers["User-Agent"] = "Mozilla/5.0";
@@ -2027,8 +2073,7 @@ namespace JackboxPartyLauncher
             var ui = System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext();
             System.Threading.Tasks.Task.Factory.StartNew(() =>
             {
-                try { System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072; } catch { } // TLS 1.2
-                using (var wc = new System.Net.WebClient { Encoding = Encoding.UTF8 })
+                using (var wc = new WebGet())
                 {
                     wc.Headers.Add("User-Agent", "Mozilla/5.0");
                     string json = wc.DownloadString("https://store.steampowered.com/api/appdetails?appids=" + id + "&l=english");
@@ -2306,7 +2351,7 @@ namespace JackboxPartyLauncher
                 g.Clip = clip;
                 clip = g.Clip;
                 g.SetClip(strip, CombineMode.Intersect);
-                using (var gb = Gfx.Lin(strip, C.Purple, C.Pink, LinearGradientMode.Horizontal)) g.FillPath(gb, p);
+                using (var gb = Gfx.Lin(strip, C.A(C.Purple, a), C.A(C.Pink, a), LinearGradientMode.Horizontal)) g.FillPath(gb, p); // fades with the panel (at full strength it stayed behind as a bright line while the rest faded)
                 g.Clip = clip;
                 using (var pen = new Pen(C.A(C.T(Color.FromArgb(70, 255, 255, 255)), a), 1.2f)) g.DrawPath(pen, p);
             }
@@ -2559,13 +2604,15 @@ namespace JackboxPartyLauncher
                 case "g:miss:1": return "Shows only packs and games that are installed.";
                 case "g:sfx": return "How loud the clicks and other sound effects are.";
                 case "g:mus": return "How loud the background music is.";
-                case "g:music": return "Pick your own music to play in the background: MP3, M4A, WMA, WAV and other files Windows can play.";
-                case "g:music0": return "Go back to the built-in music: the Fibbage 3 lobby music from The Jackbox Party Pack 4.";
+                case "g:music": return PlaylistOn ? "Play your mix in a random order, or in the order of the file names. Add or remove tracks in the data\\music folder." : "Pick your own music: one file, or several for a mix (they go into the data\\music folder, played shuffled). MP3, M4A, WMA, WAV and others Windows can play.";
+                case "g:music0": return PlaylistOn ? "Skip to the next track. Right-clicking the music button in the header or Ctrl+N skips too. Empty data\\music to get the built-in music back." : "Go back to the built-in music: the Fibbage 3 lobby music from The Jackbox Party Pack 4.";
                 case "g:pad:0": return "Shows Xbox or PlayStation buttons to match the controller you use.";
                 case "g:pad:1": return "Always shows Xbox buttons:";
                 case "g:pad:2": return "Always shows PlayStation buttons:";
                 case "jump": return "The box guy jumps out and blows a kiss when you close the launcher.";
                 case "motion": return "Turns off the confetti, twinkles, chasing lights and the box guy's hops, and tiles and pages move almost at once. A few quick fades stay. Good for slower PCs.";
+                case "g:disc": return DiscordPresence.Ready ? "Your Discord profile shows when you are picking a game in the launcher, and while a game runs, which game and pack, and for how long. On from the start; turn it off to show nothing. Needs the Discord app running on this PC." : "Shows the game you play on your Discord profile. It needs a Discord application id in data\\discord.txt first.";
+                case "g:remote": return "Phones on the same Wi-Fi can move around the launcher and start games, like a controller. Point here for a QR code to scan; a phone connects with it in one go. Or open the address and type the 4-digit code.";
                 case "g:fam": return "Hides the Naughty Pack and other adults-only games.";
                 case "g:ts:0": case "g:ts:1": case "g:ts:2": case "g:ts:3": return "Zooms the whole launcher, like zooming a web page: text, buttons and pictures grow together and fewer tiles fit in a row. Tiny is a little smaller, for a monitor up close. Big is a bit bigger, and Chonky is much bigger, for reading from a couch.";
                 case "g:upd": return "Looks on GitHub for a newer Boxguy Launcher each time the launcher opens, and says so when there is one. Nothing else is sent.";
@@ -2606,6 +2653,7 @@ namespace JackboxPartyLauncher
         void DrawSettingTip(Gfx g)
         {
             if (overBtn == null || padNav || settingsAnim < 1f || quitAsk) return;
+            if (remoteQrHover && overBtn == "g:remote") return; // the QR card says it all there
             string tip = overBtn == "ge:srcpath" ? SourceFullText() : SettingTip(overBtn); if (tip == null) return;
             double held = clock.Elapsed.TotalMilliseconds - overBtnAt;
             if (held < 450) { settingsDirty = true; return; } // a short rest first, so passing over buttons shows nothing

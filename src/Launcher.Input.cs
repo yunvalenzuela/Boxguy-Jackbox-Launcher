@@ -163,7 +163,14 @@ namespace JackboxPartyLauncher
         }
 
         // the mouse is worked out in the view of the card on top (see UseLayer)
-        protected override void OnMouseWheel(MouseEventArgs e) { idleCalm = false; using (TopLayer()) MouseWheelCore(e); }
+        protected override void OnMouseWheel(MouseEventArgs e) { idleCalm = false; MouseUsed(); using (TopLayer()) MouseWheelCore(e); }
+        // the mouse or keyboard took over from a controller: its button hints give way to the keyboard and mouse ones
+        // (the TV layout itself follows its own rule: on after a controller, off after a click or a key)
+        void MouseUsed()
+        {
+            if (!padNav) return;
+            padNav = false; uiFocus = null; detailFocus = null; HideMouse(false); FullFor(200); Invalidate();
+        }
         void MouseWheelCore(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
@@ -290,6 +297,10 @@ namespace JackboxPartyLauncher
         bool Detail { get { return tTarget > 0.5f; } }
 
         // the mouse is worked out in the view of the card on top (see UseLayer)
+        void ClearHoverBehind()
+        {
+            if (hoverTile >= 0 || overTool != null || footHover || infoItem >= 0 || infoPending >= 0) { hoverTile = -1; overTool = null; footHover = false; infoItem = -1; infoPending = -1; FullFor(200); Invalidate(); }
+        }
         protected override void OnMouseMove(MouseEventArgs e) { idleCalm = false; using (TopLayer()) MouseMoveCore(e); }
         void MouseMoveCore(MouseEventArgs e)
         {
@@ -310,6 +321,10 @@ namespace JackboxPartyLauncher
                 if (gi != gamesInfoHover) { gamesInfoHover = gi; settingsDirty = true; panelSnapStale = true; Invalidate(); }
             }
             else gamesInfoHover = false;
+            {   // Phone remote row: pointing at it shows the QR code to scan
+                bool rq = settingsOpen && settingsTab == 1 && prefs.PhoneRemote && RemoteNote() != null && CardCtl(3, 7).Contains(pt);
+                if (rq != remoteQrHover) { remoteQrHover = rq; settingsDirty = true; panelSnapStale = true; FullFor(200); Invalidate(); }
+            }
             if (settingsOpen && sliderDrag != null) { if ((MouseButtons & MouseButtons.Left) != 0) { SetSlider(sliderDrag, pt.X); settingsDirty = true; } else sliderDrag = null; }
             overClose = CloseR.Contains(pt);
             overMin = MinR.Contains(pt);
@@ -374,7 +389,9 @@ namespace JackboxPartyLauncher
             }
             { bool uh = !settingsOpen && !quitAsk && !updR.IsEmpty && updR.Contains(Unscale(e.Location)); if (uh != updHover) { updHover = uh; FullFor(200); } if (uh) { Cursor = Cursors.Hand; hoverTile = -1; return; } }
             { bool fh = (!Detail || t > 0.9f) && !settingsOpen && !quitAsk && footR.Contains(Unscale(e.Location)); if (fh != footHover) { footHover = fh; FullFor(200); } if (fh) { Cursor = Cursors.Hand; hoverTile = -1; return; } }
-            if (voteAsk) { VoteHover(Unscale(e.Location)); if (voteOver >= 0) { hoverTile = -1; Cursor = Cursors.Hand; return; } }
+            // over the "Who won?" or "Did the room like it?" card: nothing behind it reacts (no tile hover, no game info card)
+            if (winAsk) { WinHover(Unscale(e.Location)); if (winOver >= 0) { ClearHoverBehind(); Cursor = winOver == 50 ? Cursors.Default : Cursors.Hand; return; } }
+            if (voteAsk) { VoteHover(Unscale(e.Location)); if (voteOver >= 0) { ClearHoverBehind(); Cursor = voteOver == 9 ? Cursors.Default : Cursors.Hand; return; } }
             if (quitAsk)
             {
                 // the exit box takes the mouse: nothing behind it lights up or reacts
@@ -464,7 +481,8 @@ namespace JackboxPartyLauncher
         }
 
         // the mouse is worked out in the view of the card on top (see UseLayer)
-        protected override void OnMouseDown(MouseEventArgs e) { idleCalm = false; using (TopLayer()) MouseDownCore(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { idleCalm = false; MouseUsed(); if (tvAuto) BeginInvoke(new Action(() => SetTvAuto(false))); // after this click, so it lands where it was aimed
+            using (TopLayer()) MouseDownCore(e); }
         void MouseDownCore(MouseEventArgs e)
         {
             FullFor();
@@ -542,6 +560,7 @@ namespace JackboxPartyLauncher
                 var sid = SettingsButtonAt(pt);
                 if (sid == "g:sfx" || sid == "g:mus") { downHandled = true; sliderDrag = sid; try { Capture = true; } catch { } SetSlider(sid, pt.X); settingsDirty = true; return; }
             }
+            if (e.Button == MouseButtons.Right && !settingsOpen && !quitAsk && HasMusic && InCircle(MusicR, pt)) { NextTrack(); return; } // right-click the music button: next track
             if (e.Button == MouseButtons.Right && !settingsOpen && !quitAsk)
             {
                 // right-click a pack or a game: edit it right there
@@ -562,6 +581,7 @@ namespace JackboxPartyLauncher
             if ((!Detail || t > 0.9f) && !settingsOpen && !quitAsk && footR.Contains(pt)) { downHandled = true; ToggleHelp(); return; }
             if (!settingsOpen && !quitAsk && !updR.IsEmpty && updR.Contains(pt)) { downHandled = true; OpenUpdateCard(); return; }
             if (!quitAsk && !settingsOpen && voteAsk && VoteClick(pt)) { downHandled = true; return; }
+            if (!quitAsk && !settingsOpen && winAsk && WinClick(pt)) { downHandled = true; return; }
             if (quitAsk)
             {
                 downHandled = true; // this press belonged to the exit box: its release must not click what is behind it

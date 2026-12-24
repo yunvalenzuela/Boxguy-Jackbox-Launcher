@@ -31,9 +31,45 @@ namespace JackboxPartyLauncher
         const float PollBoxW = 760, PollBoxH = 470; // with room around it, so the launcher still shows behind
         RectangleF PollBox { get { return new RectangleF((W - PollBoxW) / 2f, Math.Max(12, (H - PollBoxH) / 2f), PollBoxW, PollBoxH); } }
 
+        // ---- Show on Discord while in the launcher (v1.3): "Picking a game" with the library size, or "Voting on the
+        // next game" while phones vote. A running game replaces it (RememberPlayed) and it comes back when the game closes.
+        static readonly DateTime launcherOpenedUtc = DateTime.UtcNow;
+        DateTime pollOpenedUtc; int presenceJoined = -1;
+        string presenceSig; Timer presenceTimer;
+        void LauncherPresence()
+        {
+            if (prefs == null || !prefs.Discord || !DiscordPresence.Ready || launching || gameOn) return; // a game is on: its own status stays
+            try
+            {
+                string details, state; DateTime since;
+                if (pollOpen)
+                {
+                    details = "Voting on the next game"; since = pollOpenedUtc;
+                    state = pollJoined > 0 ? pollJoined + (pollJoined == 1 ? " player voting" : " players voting") + " from their phones" : "Waiting for phones to join";
+                }
+                else
+                {
+                    var q = QueueItems(); since = launcherOpenedUtc;
+                    if (q.Count > 0)
+                    {
+                        // a queue means a game night with a plan: friends see what is coming
+                        var it = q[0]; string next = it.G != null ? it.G.Name : it.P.Name;
+                        details = "Game night"; state = "Next up: " + next + (q.Count > 1 ? " (+" + (q.Count - 1) + " more)" : "");
+                    }
+                    else { int games = PlayableItems().Count; details = "Picking a game"; state = "Browsing " + games + (games == 1 ? " Jackbox game" : " Jackbox games"); }
+                }
+                if (state.Length > 120) state = state.Substring(0, 117) + "...";
+                string sig = details + "|" + state + "|" + since.Ticks;
+                if (sig != presenceSig) { presenceSig = sig; DiscordPresence.Set(details, state, since); }
+                // the queue can change at any time: looked at every few seconds, sent only when the words change
+                if (presenceTimer == null) { presenceTimer = new Timer { Interval = 4000 }; presenceTimer.Tick += delegate { LauncherPresence(); }; presenceTimer.Start(); }
+            }
+            catch (Exception ex) { Paths.Log(ex, "discord presence"); }
+        }
         void OpenPoll()
         {
             if (pollOpen || closing || launching) return;
+            pollOpenedUtc = DateTime.UtcNow; presenceJoined = -1;
             if (settingsOpen) CloseSettings();
             if (oskOpen) CloseOsk(false);
             if (spinning) StopSpin();
@@ -45,6 +81,7 @@ namespace JackboxPartyLauncher
                 if (!poll.Start()) Paths.Trace("voting page failed: " + poll.Error);
             }
             pollOpen = true; pollAt = clock.Elapsed.TotalMilliseconds; uiFocus = null;
+            BeginInvoke(new Action(LauncherPresence)); // Discord: "Voting on the next game"
             hoverTile = -1; infoItem = -1; infoPending = -1; overTool = null; searchFocused = false;
             if (pollQr == null && poll.Url != null) { pollQr = null; pollQrScale = 0; }
             BuildPollCatalog();
@@ -52,10 +89,140 @@ namespace JackboxPartyLauncher
             Sfx.Play("swoosh"); FullFor(400);
         }
 
+        // ---- phone remote (v1.3): the voting page's little server also serves /r while the setting is on
+        void ApplyPhoneRemote()
+        {
+            if (prefs.PhoneRemote && poll == null)
+            {
+                poll = new PollServer();
+                if (!poll.Start()) Paths.Trace("phone remote failed: " + poll.Error);
+            }
+            if (poll != null) poll.RemoteOn = prefs.PhoneRemote;
+            if (poll != null && poll.RemoteOn && remoteTimer == null)
+            {
+                // the remote's Games and Queue tabs: the catalog (and its pictures, a few at a time) and the queue and music
+                remoteTimer = new Timer { Interval = 400 };
+                remoteTimer.Tick += delegate { RemoteTick(); };
+                remoteTimer.Start();
+            }
+            settingsDirty = true;
+        }
+        Timer remoteTimer; object remoteCatPacks; string remoteSig;
+        void RemoteTick()
+        {
+            if (poll == null || !poll.RemoteOn || closing) return;
+            try
+            {
+                if (!pollOpen)
+                {
+                    if (!ReferenceEquals(remoteCatPacks, packs) || pollCat.Count == 0) { remoteCatPacks = packs; BuildPollCatalog(); }
+                    PollMakeThumbs();
+                }
+                var q = QueueItems();
+                string sig = queueVer + "|" + q.Count + "|" + poll.CatVer + "|" + musicOn + "|" + prefs.MusicCut + "|" + (music != null ? music.Title : "") + "|" + launching;
+                if (sig == remoteSig) return;
+                remoteSig = sig;
+                var sb = new System.Text.StringBuilder("{\"cv\":").Append(poll.CatVer).Append(",\"q\":[");
+                for (int i = 0; i < q.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    sb.Append("{\"c\":").Append(PollCatIndex(q[i])).Append(",\"n\":").Append(PollServer.J(q[i].G.Name)).Append(",\"p\":").Append(PollServer.J(ShortPack(q[i].P))).Append('}');
+                }
+                sb.Append("],\"m\":{\"has\":").Append(HasMusic ? 1 : 0).Append(",\"on\":").Append(musicOn ? 1 : 0).Append(",\"v\":").Append(100 - prefs.MusicCut)
+                  .Append(",\"mix\":").Append(music != null && music.IsPlaylist ? 1 : 0).Append(",\"t\":").Append(PollServer.J(music != null && music.IsPlaylist ? music.Title ?? "" : "")).Append("},\"busy\":").Append(launching ? 1 : 0).Append('}');
+                lock (poll.Sync) poll.RemoteState = sb.ToString();
+            }
+            catch (Exception ex) { Paths.Log(ex, "remote state"); }
+        }
+        // the remote's direct commands (its Games and Queue tabs)
+        bool RemoteDirect(string k)
+        {
+            int c = k.IndexOf(':'); string op = c > 0 ? k.Substring(0, c) : k; int n = 0;
+            if (c > 0 && !int.TryParse(k.Substring(c + 1), out n)) return false;
+            switch (op)
+            {
+                case "g": case "a":
+                    {
+                        if (n < 0 || n >= pollCat.Count) return true;
+                        var it = pollCat[n];
+                        if (op == "a") { if (QueuePos(it.FavKey) < 0) ToggleQueue(it.P, it.G); else ShowToast(it.G.Name + " is already in the queue"); }
+                        else if (!launching && !pollOpen) { CloseOverlaysForRemote(); sel = it.PI; selGame = it.GI; PlayGame(it.G); }
+                        break;
+                    }
+                case "qu": case "qd": case "qx": case "qp":
+                    {
+                        var q = QueueItems(); if (n < 0 || n >= q.Count) return true;
+                        if (op == "qx") { prefs.Queue.Remove(q[n].FavKey); queueVer++; prefs.Save(); ShowToast(q[n].G.Name + " left the queue"); Sfx.Play("favoff"); }
+                        else if (op == "qp") { if (!launching && !pollOpen) { CloseOverlaysForRemote(); PlayQueued(q[n]); } }
+                        else
+                        {
+                            int m = op == "qu" ? n - 1 : n + 1; if (m < 0 || m >= q.Count) return true;
+                            int a = prefs.Queue.IndexOf(q[n].FavKey), b = prefs.Queue.IndexOf(q[m].FavKey);
+                            if (a >= 0 && b >= 0) { var t = prefs.Queue[a]; prefs.Queue[a] = prefs.Queue[b]; prefs.Queue[b] = t; queueVer++; prefs.Save(); Sfx.Play("tick"); }
+                        }
+                        break;
+                    }
+                case "qc": if (prefs.Queue != null && prefs.Queue.Count > 0) { prefs.Queue.Clear(); queueVer++; prefs.Save(); nextOpen = false; ShowToast("The queue is empty"); Sfx.Play("click"); } break;
+                case "vol": ApplyVolume("g:mus", Math.Max(0, Math.Min(100, n))); SaveSoon(); break;
+                case "mn": NextTrack(); break;
+                case "mt": if (HasMusic) { musicOn = !musicOn; prefs.MusicOff = !musicOn; prefs.Save(); ShowToast(musicOn ? "Music on" : "Music off"); } break;
+                default: return false;
+            }
+            FullFor(300); Invalidate(); RemoteTick();
+            return true;
+        }
+        // a game started from the phone: whatever is open on the big screen steps aside first
+        void CloseOverlaysForRemote()
+        {
+            queueOpen = false; nextOpen = false; helpOpen = false;
+            if (settingsOpen) CloseSettings();
+        }
+        string RemoteNote() { return poll != null && poll.Url != null && poll.RemoteOn ? poll.Url.Substring(7) + "/r   code " + poll.RemoteCode : poll != null && poll.Error != null ? "not on a network" : null; }
+        // a remote button becomes a short controller press (about 3 frames), one at a time
+        ushort remoteMask; double remoteUntil, remoteGapUntil;
+        bool RemoteVirtual(double now, out ushort buttons)
+        {
+            buttons = 0;
+            if (poll == null || !poll.RemoteOn) return false;
+            if (now < remoteUntil) { buttons = remoteMask; return true; }
+            if (remoteMask != 0) { remoteMask = 0; remoteGapUntil = now + 40; return true; } // a release between two presses
+            if (now < remoteGapUntil) return true;
+            string k = poll.RemoteTake(); if (k == null) return false;
+            switch (k)
+            {
+                case "up": remoteMask = Pad.Up; break; case "down": remoteMask = Pad.Down; break; case "left": remoteMask = Pad.Left; break; case "right": remoteMask = Pad.Right; break;
+                case "a": remoteMask = Pad.A; break; case "b": remoteMask = Pad.B; break; case "x": remoteMask = Pad.X; break; case "y": remoteMask = Pad.Y; break;
+                case "lb": remoteMask = Pad.LB; break; case "rb": remoteMask = Pad.RB; break; case "start": remoteMask = Pad.Start; break; case "sel": remoteMask = Pad.Back; break;
+                default: RemoteAction(k); remoteGapUntil = now + 80; FullFor(300); return true; // not a controller button: done here
+            }
+            remoteUntil = now + 60; buttons = remoteMask; idleCalm = false; FullFor(300);
+            return true;
+        }
+
+        // remote buttons with no single controller button: Packs, Games, all controls (help), tonight's recap, and search
+        // typed on the phone (q: and the words). Each only where it makes sense, like the controller's own.
+        void RemoteAction(string k)
+        {
+            idleCalm = false;
+            if (RemoteDirect(k)) return; // the Games and Queue tabs: no controller hints for those
+            PadNav();
+            bool free = !settingsOpen && !helpOpen && !oskOpen && !pollOpen;
+            if (k == "packs" || k == "games") { if (free) { if (Detail) Back(); SetView(k == "games"); } }
+            else if (k == "help") { if (!settingsOpen && !oskOpen) ToggleHelp(); }
+            else if (k == "recap") { if (free && !Detail) OpenRecap(false); }
+            else if (k.StartsWith("q:") && free)
+            {
+                if (Detail) Back();
+                query = k.Substring(2); searchFocused = false; UpdateFilter(); headerChanged = true; Sfx.Play("hover");
+            }
+            Invalidate();
+        }
+
         void ClosePoll()
         {
             if (!pollOpen) return;
             pollOpen = false; pollSpin = null; pollHop = -1;
+            BeginInvoke(new Action(LauncherPresence)); // back to "Picking a game" (or the game that just started)
             if (poll != null) lock (poll.Sync) { poll.Phase = 2; poll.Version++; }
             // the page stays up a while so phones see "Voting is closed"; the next vote reuses it
             Sfx.Play("click"); FullFor(400); Invalidate();
@@ -72,7 +239,7 @@ namespace JackboxPartyLauncher
                 lock (poll.Sync)
                 {
                     poll.Choices = new List<int>(idx); poll.SuggestedBy = keepBy != null ? new List<string>(keepBy) : idx.Select(x => (string)null).ToList();
-                    poll.Votes.Clear(); poll.Winner = -1; poll.Tied = new int[0];
+                    poll.Votes.Clear(); poll.Vetoes.Clear(); poll.Winner = -1; poll.Tied = new int[0];
                     poll.Phase = 0; poll.Round++; poll.Version++;
                 }
             pollSeenVer = -1;
@@ -82,6 +249,10 @@ namespace JackboxPartyLauncher
         // ---- every game a phone can browse and suggest: installed, not hidden, family mode respected (fit or not)
         List<Item> pollCat = new List<Item>(); int pollThumbNext, pollPackNext;
         int[] pollChoiceCat = new int[0]; bool[] pollSuggested = new bool[0];
+        bool[] pollVetoed = new bool[0]; List<KeyValuePair<string, string>> pollPeople = new List<KeyValuePair<string, string>>();
+        int pollPeopleSet = -1; string pollRemoveAsk; // the player count last set from the phones; a name clicked once (a second click removes it)
+        readonly List<KeyValuePair<RectangleF, string>> pollNameR = new List<KeyValuePair<RectangleF, string>>();
+        bool PollVetoed(int k) { return k >= 0 && k < pollVetoed.Length && pollVetoed[k]; }
         void BuildPollCatalog()
         {
             pollCat = new List<Item>();
@@ -97,7 +268,7 @@ namespace JackboxPartyLauncher
                     pollCat.Add(new Item { P = p, G = gm, PI = pi, GI = gi, Key = "g:" + FavKey(p, gm), FavKey = FavKey(p, gm) });
                 }
             }
-            var cat = pollCat.Select(it => new PollServer.CatGame { Name = it.G.Name, Pack = packOf[it.P], Line = PollDetails(it, false), Desc = it.G.Desc ?? "", Players = it.G.PlayersText(), Tags = it.G.Tags ?? new string[0], Fits = Fits(it.G) }).ToList();
+            var cat = pollCat.Select(it => new PollServer.CatGame { Name = it.G.Name, Pack = packOf[it.P], Line = PollDetails(it, false), Desc = it.G.Desc ?? "", Players = it.G.PlayersText(), Minutes = it.G.Minutes, Tags = it.G.Tags ?? new string[0], Fits = Fits(it.G) }).ToList();
             pollThumbNext = 0; pollPackNext = 0; pollPackItems = packOf.OrderBy(kv => kv.Value).Select(kv => kv.Key).ToArray();
             if (poll == null) return;
             lock (poll.Sync)
@@ -267,7 +438,8 @@ namespace JackboxPartyLauncher
                         // skip the vote: a spin between the games on the list (all of them were suggested by players)
                         PollRead();
                         if (pollItems.Length == 0) { ShowToast("No games suggested yet"); Sfx.Play("nope"); return; }
-                        pollTied = Enumerable.Range(0, pollItems.Length).ToArray();
+                        pollTied = Enumerable.Range(0, pollItems.Length).Where(k => !PollVetoed(k)).ToArray();
+                        if (pollTied.Length == 0) { ShowToast("Every game on the list was vetoed"); Sfx.Play("nope"); return; }
                         if (pollTied.Length == 1) { pollPhase = 1; pollWinner = pollTied[0]; pollTied = new int[0]; Landed(); pollSel = 1; if (poll != null) lock (poll.Sync) { poll.Phase = 1; poll.Winner = pollWinner; poll.Tied = new int[0]; poll.Version++; } FullFor(400); return; }
                         if (poll != null) lock (poll.Sync) { poll.Phase = 1; poll.Winner = -1; poll.Tied = pollTied; poll.Version++; }
                     }
@@ -279,9 +451,10 @@ namespace JackboxPartyLauncher
         void EndPoll()
         {
             PollRead();
-            int max = pollCounts.Length == 0 ? 0 : pollCounts.Max();
+            var ok = Enumerable.Range(0, pollCounts.Length).Where(k => !PollVetoed(k)).ToArray(); // a vetoed game cannot win
+            int max = ok.Length == 0 ? 0 : ok.Max(k => pollCounts[k]);
             if (max == 0) { ShowToast("No votes yet"); Sfx.Play("nope"); return; }
-            var top = Enumerable.Range(0, pollCounts.Length).Where(k => pollCounts[k] == max).ToArray();
+            var top = ok.Where(k => pollCounts[k] == max).ToArray();
             pollPhase = 1;
             if (top.Length == 1) { pollWinner = top[0]; pollTied = new int[0]; Landed(); }
             else { pollWinner = -1; pollTied = top; Sfx.Play("boing"); }
@@ -334,7 +507,17 @@ namespace JackboxPartyLauncher
                 }
                 for (int k = 0; k < pollCounts.Length; k++) pollCounts[k] = 0;
                 foreach (var v in poll.Votes.Values) if (v >= 0 && v < pollCounts.Length) pollCounts[v]++;
-                pollJoined = poll.Seen.Count; pollVoted = poll.Votes.Count;
+                pollVetoed = Enumerable.Range(0, pollCounts.Length).Select(k => poll.Vetoed(k)).ToArray();
+                pollPeople = poll.Active();
+                pollJoined = Math.Max(pollPeople.Count, 0); pollVoted = poll.Votes.Count;
+                if (pollJoined != presenceJoined) { presenceJoined = pollJoined; if (pollOpen) LauncherPresence(); } // Discord: how many players are voting
+            }
+            // the room's player count follows the phones with a name (only upward from what was set, so a phone
+            // dropping off Wi-Fi for a moment does not change the filters back and forth)
+            if (pollJoined > 0 && pollJoined != pollPeopleSet && pollJoined > players)
+            {
+                pollPeopleSet = pollJoined; SetPlayers(pollJoined);
+                ShowToast(pollJoined + (pollJoined == 1 ? " player" : " players") + " from the phones");
             }
         }
 
@@ -434,8 +617,36 @@ namespace JackboxPartyLauncher
                 string addr = poll.Url.Substring(7);
                 Draw.CenterFit(g, fChip, addr, sq.Width, C.A(Color.White, a), new RectangleF(sq.X, sq.Bottom + 10, sq.Width, 26));
                 Draw.Center(g, fCaption2, "Phones must be on the same Wi-Fi", C.A(C.Muted, a), new RectangleF(sq.X, sq.Bottom + 38, sq.Width, 18));
-                string cnt = pollJoined == 0 ? "No phones yet" : pollJoined + (pollJoined == 1 ? " phone" : " phones") + " joined, " + pollVoted + " voted";
-                Draw.Center(g, fCaption2, cnt, C.A(pollJoined > 0 ? C.Soft : C.Muted, a), new RectangleF(sq.X, sq.Bottom + 58, sq.Width, 18));
+                pollNameR.Clear();
+                if (pollPeople.Count == 0) Draw.Center(g, fCaption2, "No phones yet", C.A(C.Muted, a), new RectangleF(sq.X, sq.Bottom + 58, sq.Width, 18));
+                else
+                {
+                    // the players by name, like a Jackbox lobby: up to two rows of chips. Click one, then again, to remove that phone.
+                    float cx = 0, cy = sq.Bottom + 58, chH = fCaption2.LineH + 6, gap = 5; int row = 0, shown = 0;
+                    var rowsX = new List<List<KeyValuePair<RectangleF, int>>> { new List<KeyValuePair<RectangleF, int>>() };
+                    for (int i = 0; i < pollPeople.Count; i++)
+                    {
+                        string nm = pollRemoveAsk == pollPeople[i].Key ? "Remove?" : pollPeople[i].Value.ToUpperInvariant();
+                        float w = Draw.W(g, fCaption2, nm) + 14;
+                        if (cx > 0 && cx + w > sq.Width) { row++; cx = 0; if (row > 1) break; rowsX.Add(new List<KeyValuePair<RectangleF, int>>()); }
+                        rowsX[row].Add(new KeyValuePair<RectangleF, int>(new RectangleF(cx, cy + row * (chH + 4), w, chH), i)); cx += w + gap; shown++;
+                    }
+                    foreach (var rw in rowsX)
+                    {
+                        if (rw.Count == 0) continue;
+                        float tot = rw[rw.Count - 1].Key.Right, off = sq.X + (sq.Width - tot) / 2;
+                        foreach (var kv in rw)
+                        {
+                            var r = kv.Key; r.X += off; bool ask = pollRemoveAsk == pollPeople[kv.Value].Key;
+                            bool voted; lock (poll.Sync) voted = poll.Votes.ContainsKey(pollPeople[kv.Value].Key);
+                            using (var p = Draw.RR(r, r.Height / 2)) using (var b = new SolidBrush(C.A(ask ? C.Pink : voted ? C.Teal : C.T(Color.FromArgb(62, 50, 100)), a))) g.FillPath(b, p);
+                            string nm = ask ? "Remove?" : pollPeople[kv.Value].Value.ToUpperInvariant();
+                            Draw.Center(g, fCaption2, nm, C.A(voted && !ask ? C.Ink : Color.White, a), r);
+                            pollNameR.Add(new KeyValuePair<RectangleF, string>(r, pollPeople[kv.Value].Key));
+                        }
+                    }
+                    if (shown < pollPeople.Count) Draw.Center(g, fCaption2, "+" + (pollPeople.Count - shown) + " more", C.A(C.Muted, a), new RectangleF(sq.X, cy + 2 * (chH + 4), sq.Width, 16));
+                }
             }
             else
             {
@@ -460,7 +671,8 @@ namespace JackboxPartyLauncher
             {
                 var r = PollRowR(k); r.Y += dy;
                 bool win = pollPhase == 1 && pollWinner == k, hop = pollPhase == 2 && pollHop == k, tied = pollPhase == 1 && pollWinner < 0 && pollTied.Contains(k);
-                bool dim = (pollPhase == 1 && !win && !tied) || (pollPhase == 2 && !pollTied.Contains(k) && !hop);
+                bool vet = PollVetoed(k) && pollPhase == 0;
+                bool dim = vet || (pollPhase == 1 && !win && !tied) || (pollPhase == 2 && !pollTied.Contains(k) && !hop);
                 float ra = a * (dim ? 0.4f : 1f);
                 using (var p = Draw.RR(r, 14))
                 {
@@ -475,9 +687,10 @@ namespace JackboxPartyLauncher
                 if (pollThumbs[k] == null) pollThumbs[k] = BuildPollThumb(pollItems[k], tw, th);
                 if (pollThumbs[k] != null) Draw.ImageAt(g, pollThumbs[k], (float)Math.Round(tr.X * scale) / scale, (float)Math.Round(tr.Y * scale) / scale, ra);
                 float tx = tr.Right + (compact ? 10 : 14), right = r.Right - (compact ? 10 : 16);
-                string num = pollCounts[k].ToString();
-                float nw = Math.Max(compact ? 18 : 26, Draw.W(g, fChip, num));
-                Draw.Txt(g, fChip, num, C.A(pollCounts[k] > 0 ? C.Yellow : C.Muted, ra), right - Draw.W(g, fChip, num), r.Y + (r.Height - fChip.LineH) / 2);
+                string num = vet ? "VETOED" : pollCounts[k].ToString();
+                var nf = vet ? fBadge : fChip;
+                float nw = Math.Max(compact ? 18 : 26, Draw.W(g, nf, num));
+                Draw.Txt(g, nf, num, C.A(vet ? C.Pink : pollCounts[k] > 0 ? C.Yellow : C.Muted, vet ? a : ra), right - Draw.W(g, nf, num), r.Y + (r.Height - nf.LineH) / 2);
                 float textW = right - nw - (compact ? 8 : 12) - tx;
                 if (compact)
                 {
@@ -525,7 +738,11 @@ namespace JackboxPartyLauncher
         {
             if (pollQr != null) { pollQr.Dispose(); pollQr = null; }
             pollQrScale = scale;
-            var m = Qr.Encode(poll.Url); if (m == null) return;
+            pollQr = MakeQr(poll.Url, maxLogical);
+        }
+        Bitmap MakeQr(string text, float maxLogical)
+        {
+            var m = Qr.Encode(text); if (m == null) return null;
             int n = m.GetLength(0), cells = n + 2; // a small quiet border here: the white square around it does the rest
             int px = Math.Max(1, (int)Math.Floor(maxLogical * scale / cells)), size = px * cells;
             var b = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
@@ -535,7 +752,7 @@ namespace JackboxPartyLauncher
                 using (var ink = new SolidBrush(Color.Black))
                     for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) if (m[y, x]) g.FillRectangle(ink, (x + 1) * px, (y + 1) * px, px, px);
             }
-            pollQr = b;
+            return b;
         }
 
         Bitmap BuildPollThumb(Item it, float lw, float lh)
@@ -576,6 +793,14 @@ namespace JackboxPartyLauncher
             if (!pollOpen) return false;
             var labels = PollButtons();
             for (int i = 0; i < labels.Length; i++) if (PollBtnR(i).Contains(pt)) { pollSel = i; PollPress(i); return true; }
+            foreach (var kv in pollNameR)
+                if (kv.Key.Contains(pt))
+                {
+                    if (pollRemoveAsk == kv.Value) { if (poll != null) poll.RemovePhone(kv.Value); pollRemoveAsk = null; Sfx.Play("nope"); PollRead(); }
+                    else { pollRemoveAsk = kv.Value; Sfx.Play("click"); }
+                    FullFor(300); return true;
+                }
+            if (pollRemoveAsk != null) { pollRemoveAsk = null; FullFor(200); }
             return true; // a click beside the buttons does nothing (no closing by accident mid-vote)
         }
         bool PollKey(Keys k)

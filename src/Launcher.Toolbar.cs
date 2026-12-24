@@ -52,8 +52,10 @@ namespace JackboxPartyLauncher
         void PollPad(double now)
         {
             if (hiddenForGame || closing || launching) return;
-            if (Form.ActiveForm != this) { padHeld = Keys.None; return; } // only the window players are using listens
             Pad.State st;
+            ushort vb; bool virt = RemoteVirtual(now, out vb);
+            if (virt) { st = new Pad.State { Buttons = vb }; goto haveState; } // the phone remote works even when another window is in front
+            if (Form.ActiveForm != this) { padHeld = Keys.None; return; } // only the window players are using listens
             if (padIndex < 0)
             {
                 if (now < padScanAt) return;
@@ -62,6 +64,7 @@ namespace JackboxPartyLauncher
                 return;
             }
             if (!Pad.Read(padIndex, out st)) { padIndex = -1; padConnected = false; padScanAt = now + 1000; return; }
+            haveState:
             ushort b = st.Buttons, pressed = (ushort)(b & ~padPrev), released = (ushort)(padPrev & ~b);
             padPrev = b;
             // directions: d-pad or left stick, repeating while held
@@ -270,6 +273,7 @@ namespace JackboxPartyLauncher
         double xDownAt, yDownAt; bool xUsed, yUsed; // X and Y: tap or hold (see PollPad)
         void PadNav()
         {
+            SetTvAuto(true);
             if (!padNav) { padNav = true; Cursor = Cursors.Default; hoverTile = -1; overTool = null; overPlay = false; HideMouse(true); }
             hoverTile = -1;
             if (!Detail && uiFocus == null && focusTile < 0 && visible.Count > 0) focusTile = heroItem >= 0 && heroItem < match.Length && match[heroItem] ? heroItem : visible[0];

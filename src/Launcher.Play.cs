@@ -33,7 +33,17 @@ namespace JackboxPartyLauncher
                 Sfx.Play("nope");
                 return;
             }
-            var pick = cands[rng.Next(cands.Count)];
+            // v1.3: not quite even odds. Games not played for two weeks (or never) come up a bit more often, the one
+            // just played a bit less, so a night of Surprise me does not keep landing on the same few
+            Func<int[], double> weight = c =>
+            {
+                var it = items[c[0]]; string k = c[1] >= 0 && c[1] < it.P.Games.Length ? FavKey(it.P, it.P.Games[c[1]]) : FavKey(it.P, null); long t;
+                if (prefs.LastPlayed == null || !prefs.LastPlayed.TryGetValue(k, out t)) return 1.6;
+                double days = (DateTime.UtcNow - new DateTime(t, DateTimeKind.Utc)).TotalDays;
+                return days < 1 ? 0.4 : days < 14 ? 1.0 : 1.8;
+            };
+            double total = cands.Sum(weight), roll = rng.NextDouble() * total; int[] pick = cands[cands.Count - 1];
+            foreach (var c in cands) { roll -= weight(c); if (roll <= 0) { pick = c; break; } }
             var onScreen = visible.Where(i =>
             {
                 var r = SlotRect(SlotOf(i));
@@ -163,7 +173,7 @@ namespace JackboxPartyLauncher
             overPlay = overBack = overSteam = overFav = overPackMenu = false; overChip = overChipHeart = -1;
             Cursor = Cursors.Default;
         }
-        void Steam() { var u = packs[sel].Steam; if (string.IsNullOrEmpty(u)) return; try { Process.Start(u); } catch { } }
+        void Steam() { var u = packs[sel].Steam; if (string.IsNullOrEmpty(u)) return; try { Process.Start(new ProcessStartInfo(u) { UseShellExecute = true }); } catch { } }
 
         void Play()
         {
@@ -175,9 +185,10 @@ namespace JackboxPartyLauncher
         volatile bool hiddenForGame;
         bool launching;
 
+        volatile bool gameOn; // from a game's start until the launcher is back: Discord shows the game, not the launcher
         void StartGameWatch(Process proc, string exe)
         {
-            launching = true;
+            launching = true; gameOn = true;
             closeFade = 1f;
             hoverTile = -1; overChip = -1;
             string procName = Path.GetFileNameWithoutExtension(exe);
@@ -255,7 +266,8 @@ namespace JackboxPartyLauncher
         {
             if (IsDisposed || loopDead) return;
             Paths.Trace("game closed, back to the launcher");
-            launching = false;
+            launching = false; gameOn = false;
+            LauncherPresence(); // back from the game: Discord shows the launcher again
             try { CountPlayTime(); } catch (Exception ex) { Paths.Log(ex, "play time"); }
             PutIntrosBack();
             if (introBlockedNote) { introBlockedNote = false; ShowToast("Could not skip the intro: Windows protects this game folder", 4200); }
@@ -347,7 +359,7 @@ namespace JackboxPartyLauncher
                 {
                     // started through Steam (it passes the game's own launch setting)
                     Paths.Trace("launch " + p.Name + " through Steam");
-                    Process.Start("steam://rungameid/" + p.Args.Substring(6));
+                    Process.Start(new ProcessStartInfo("steam://rungameid/" + p.Args.Substring(6)) { UseShellExecute = true }); // a link: opened by Windows (Steam)
                     RememberPlayed(p, game);
                     Sfx.Play("launch");
                     StartGameWatch(null, exe);
@@ -381,9 +393,84 @@ namespace JackboxPartyLauncher
             e.Handled = true;
         }
 
+        // Ctrl+Shift+F12: a picture of the launcher exactly as it is on screen, saved to data\shots (used for the README).
+        // A plain dark sheet is slipped in right behind the launcher for a moment, so everything that is really shown
+        // (the box guy over the edge, on Settings or at home, the window's border) is in the picture on a clean background.
+        bool shooting;
+        void SaveShot()
+        {
+            if (shooting) return; shooting = true;
+            Form sheet = null;
+            try
+            {
+                var win = Bounds; // the whole window, border included
+                var scr = Screen.FromControl(this).Bounds;
+                int m = (int)(300 * baseScale);
+                var area = Rectangle.Intersect(scr, Rectangle.FromLTRB(win.Left - m, win.Top - m, win.Right + 40, win.Bottom + 40));
+                sheet = new Form { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, BackColor = Color.FromArgb(22, 22, 22), Bounds = area, Text = "" };
+                // shown without taking the focus, just below the launcher (and so below the box guy, who belongs to it)
+                SetWindowPos(sheet.Handle, Handle, area.X, area.Y, area.Width, area.Height, 0x0010 | 0x0040);
+                var s = sheet;
+                var t = new Timer { Interval = 250 };
+                t.Tick += delegate
+                {
+                    t.Stop(); t.Dispose();
+                    try
+                    {
+                        using (var shot = new Bitmap(area.Width, area.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                        {
+                            using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(area.Location, Point.Empty, area.Size);
+                            // trim to what is not the plain sheet, with a little room around it
+                            var used = NotSheet(shot, Color.FromArgb(22, 22, 22));
+                            used = Rectangle.Intersect(new Rectangle(0, 0, shot.Width, shot.Height), Rectangle.Inflate(used, 10, 10));
+                            using (var cut = shot.Clone(used, shot.PixelFormat))
+                            {
+                                string dir = Path.Combine(Paths.Data, "shots"); Directory.CreateDirectory(dir);
+                                string f = Path.Combine(dir, "shot-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".png");
+                                cut.Save(f, System.Drawing.Imaging.ImageFormat.Png);
+                                Paths.Trace("screenshot saved: " + f);
+                            }
+                        }
+                        Sfx.Play("tick");
+                    }
+                    catch (Exception e) { Paths.Trace("screenshot failed: " + e.Message); }
+                    finally { try { s.Close(); s.Dispose(); } catch { } shooting = false; }
+                };
+                t.Start();
+                sheet = null;
+            }
+            catch (Exception e) { Paths.Trace("screenshot failed: " + e.Message); shooting = false; }
+            finally { if (sheet != null) try { sheet.Dispose(); } catch { } }
+        }
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        static Rectangle NotSheet(Bitmap b, Color bg)
+        {
+            int x0 = b.Width, y0 = b.Height, x1 = -1, y1 = -1;
+            var d = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            try
+            {
+                var row = new byte[b.Width * 4];
+                for (int y = 0; y < b.Height; y++)
+                {
+                    System.Runtime.InteropServices.Marshal.Copy(IntPtr.Add(d.Scan0, y * d.Stride), row, 0, row.Length);
+                    for (int x = 0; x < b.Width; x++)
+                    {
+                        int o = x * 4;
+                        if (Math.Abs(row[o] - bg.B) + Math.Abs(row[o + 1] - bg.G) + Math.Abs(row[o + 2] - bg.R) > 12)
+                        { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; }
+                    }
+                }
+            }
+            finally { b.UnlockBits(d); }
+            return x1 < 0 ? new Rectangle(0, 0, b.Width, b.Height) : Rectangle.FromLTRB(x0, y0, x1 + 1, y1 + 1);
+        }
+
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
             idleCalm = false;
+            if (keyData == (Keys.Control | Keys.Shift | Keys.F12)) { SaveShot(); return true; } // before anything else, so the hints and focus stay as they are
+            if (tvAuto && !fromPad) BeginInvoke(new Action(() => SetTvAuto(false))); // a real key press (the phone remote's keys keep the TV layout)
+            if (!fromPad && padNav) { padNav = false; FullFor(200); } // the keyboard's hints show from now on (arrow keys keep what they pick)
             FullFor();
             if (closing || launching) return true;
             if (tourStep >= 0 && keyData != Keys.F11)
@@ -398,6 +485,7 @@ namespace JackboxPartyLauncher
             if (helpOpen)
             {
                 var kc = keyData & Keys.KeyCode;
+                if (kc == Keys.ControlKey || kc == Keys.ShiftKey || kc == Keys.Menu || kc == Keys.LWin || kc == Keys.RWin) return true; // a modifier on its own (the start of a shortcut) keeps the list open
                 int pg = kc == Keys.Left || kc == Keys.PageUp ? -1 : kc == Keys.Right || kc == Keys.PageDown ? 1 : 0;
                 HelpPress(kc == Keys.Up || kc == Keys.Down || kc == Keys.Tab, kc == Keys.Down || kc == Keys.Tab, kc == Keys.Enter || kc == Keys.Space, pg);
                 return true;
@@ -510,6 +598,8 @@ namespace JackboxPartyLauncher
                     return base.ProcessCmdKey(ref msg, keyData);
                 case Keys.F2: case Keys.Control | Keys.E:
                     EditHere(false); return true;
+                case Keys.Control | Keys.N:
+                    NextTrack(); return true;
                 case Keys.Control | Keys.M:
                     musicOn = !musicOn; prefs.MusicOff = !musicOn; prefs.Save(); ShowToast(musicOn ? "Music on" : "Music off"); return true;
                 case Keys.Control | Keys.F:
@@ -882,7 +972,7 @@ namespace JackboxPartyLauncher
         static float CardTitleH(int card) { return card == 2 ? 26 : GenTitleH; }
         // every row in a column is the same height, and both columns end at the same line. The left column holds 10 rows,
         // the right one 9 (Sound lost its "Play music" row: the music button at the top does that), so its rows are a bit taller
-        static readonly int[] GenRows = { 6, 4, 3, 6 };
+        static readonly int[] GenRows = { 6, 5, 3, 8 }; // v1.3: Discord in Your games; TV layout and Phone remote in Display and extras (11 rows a side)
         static float GenRowH(int card)
         {
             int n = card < 2 ? GenRows[0] + GenRows[1] : GenRows[2] + GenRows[3];
@@ -905,8 +995,9 @@ namespace JackboxPartyLauncher
         // the control part of a row (right of the name), 30 tall, centered in the row
         static RectangleF CardCtl(int card, int i, float x0 = 0, float w = -1)
         {
-            var c = CardR(card); float cx = c.X + 16 + GenLabelW + x0;
-            return new RectangleF(cx, CardRow(card, i) + (GenRowH(card) - 30) / 2, w < 0 ? c.Right - 16 - cx : w, 30);
+            // 30 tall, or a little less when the rows are tight (11 rows a side since v1.3), so buttons never touch
+            var c = CardR(card); float cx = c.X + 16 + GenLabelW + x0, ch = Math.Min(30, (float)Math.Floor(GenRowH(card) - 7));
+            return new RectangleF(cx, CardRow(card, i) + (GenRowH(card) - ch) / 2, w < 0 ? c.Right - 16 - cx : w, ch);
         }
         // a whole row that turns something on or off (click anywhere on it)
         static RectangleF ToggleRowR(int card, int i) { var c = CardR(card); return new RectangleF(c.X + 6, CardRow(card, i) + 2, c.Width - 12, GenRowH(card) - 4); }
@@ -921,19 +1012,19 @@ namespace JackboxPartyLauncher
             {
                 var c = CardCtl(card, row); int n = words.Length; float gap = 5, sw = (c.Width - gap * (n - 1)) / n;
                 var lw = words.Select(x => Draw.W(null, fBadge, x) + 24).ToArray();
-                if (lw.Max() <= sw) { for (int i = 0; i < n; i++) add(id + i, new RectangleF(c.X + i * (sw + gap), c.Y, sw, 30)); return; }
+                if (lw.Max() <= sw) { for (int i = 0; i < n; i++) add(id + i, new RectangleF(c.X + i * (sw + gap), c.Y, sw, c.Height)); return; }
                 float extra = (c.Width - gap * (n - 1) - lw.Sum()) / n, x0 = c.X;
-                for (int i = 0; i < n; i++) { float w = lw[i] + extra; add(id + i, new RectangleF(x0, c.Y, w, 30)); x0 += w + gap; }
+                for (int i = 0; i < n; i++) { float w = lw[i] + extra; add(id + i, new RectangleF(x0, c.Y, w, c.Height)); x0 += w + gap; }
             };
             // startup
             segs("g:scr:", 0, 0, new[] { "LAST TIME", "FULL", "WINDOW" });
             segs("g:view:", 0, 1, new[] { "LAST TIME", "PACKS", "GAMES" });
             segs("g:filt:", 0, 2, new[] { "LAST", "ALL", "FAVS", "RECENT" });
-            { var c = CardCtl(0, 3); add("g:pl:-", new RectangleF(c.X, c.Y, 30, 30)); add("g:pl:+", new RectangleF(c.Right - 30, c.Y, 30, 30)); }
+            { var c = CardCtl(0, 3); add("g:pl:-", new RectangleF(c.X, c.Y, c.Height, c.Height)); add("g:pl:+", new RectangleF(c.Right - c.Height, c.Y, c.Height, c.Height)); }
             // their games
             // BROWSE / RESET and SHOW / HIDE: the same two button sizes, lined up on the right (music's pair too)
             float pairW = Math.Max(86, new[] { "BROWSE", "RESET", "SHOW", "HIDE", "CHOOSE" }.Max(x => Draw.W(null, fBadge, x)) + 34);
-            Action<string, string, int, int> pair = (a1, a2, card, row) => { var c = CardCtl(card, row); add(a1, new RectangleF(c.Right - pairW * 2 - 8, c.Y, pairW, 30)); add(a2, new RectangleF(c.Right - pairW, c.Y, pairW, 30)); };
+            Action<string, string, int, int> pair = (a1, a2, card, row) => { var c = CardCtl(card, row); add(a1, new RectangleF(c.Right - pairW * 2 - 8, c.Y, pairW, c.Height)); add(a2, new RectangleF(c.Right - pairW, c.Y, pairW, c.Height)); };
             pair("g:folder", "g:folder0", 1, 0);
             pair("g:miss:0", "g:miss:1", 1, 1);
             // sound
@@ -943,8 +1034,9 @@ namespace JackboxPartyLauncher
             segs("g:pad:", 3, 0, new[] { "AUTO", "XBOX", "PS" });
             add("g:splash", ToggleRowR(0, 4)); add("g:upd", ToggleRowR(0, 5));
             segs("g:ts:", 3, 1, new[] { "TINY", "NORMAL", "BIG", "CHONKY" });
-            add("g:logo", ToggleRowR(1, 2)); add("g:recs", ToggleRowR(1, 3));
-            add("motion", ToggleRowR(3, 2)); add("jump", ToggleRowR(3, 3)); add("g:fam", ToggleRowR(3, 4)); add("g:gpu", ToggleRowR(3, 5));
+            segs("g:tv:", 3, 2, new[] { "AUTO", "ALWAYS", "NEVER" });
+            add("g:logo", ToggleRowR(1, 2)); add("g:recs", ToggleRowR(1, 3)); add("g:disc", ToggleRowR(1, 4));
+            add("motion", ToggleRowR(3, 3)); add("jump", ToggleRowR(3, 4)); add("g:fam", ToggleRowR(3, 5)); add("g:gpu", ToggleRowR(3, 6)); add("g:remote", ToggleRowR(3, 7));
             return l;
         }
 
@@ -1024,6 +1116,14 @@ namespace JackboxPartyLauncher
                 Msg(prefs.TextSize == 0 ? "Everything is back to its normal size." : prefs.TextSize == 3 ? "Tiny: everything is a little smaller, so more fits." : prefs.TextSize == 2 ? "Chonky: everything is much bigger, for the couch." : "Big: everything is a bit bigger.", true);
                 return true;
             }
+            if (id.StartsWith("g:tv:")) { int tv = id[5] - '0'; if (tv >= 0 && tv <= 2 && tv != prefs.TvMode) { prefs.TvMode = tv; prefs.Save(); Sfx.Play("click"); ApplyTvMode(); Msg(tv == 0 ? "The TV layout turns on by itself when a controller is used, and off with the mouse or keys." : tv == 1 ? "The TV layout is always on: bigger tiles and text, made for the couch." : "The TV layout stays off.", true); } return true; }
+            if (id == "g:disc")
+            {
+                if (!DiscordPresence.Ready) { Msg("Discord needs an application id first: put it in data\\discord.txt (see the README).", true); Sfx.Play("nope"); return true; }
+                prefs.Discord = !prefs.Discord; prefs.DiscordChosen = true; prefs.Save(); Sfx.Play("click"); presenceSig = null; if (!prefs.Discord) DiscordPresence.Clear(); else LauncherPresence();
+                Msg(prefs.Discord ? "Your Discord profile shows the launcher, and the game you are playing." : "Nothing is shown on Discord.", true); return true;
+            }
+            if (id == "g:remote") { prefs.PhoneRemote = !prefs.PhoneRemote; prefs.Save(); Sfx.Play("click"); ApplyPhoneRemote(); Msg(prefs.PhoneRemote ? "Phones can now drive the launcher: open the address shown here and type the code." : "The phone remote is off.", true); return true; }
             if (id == "g:gpu") { SwitchCard(!CardOnForSettings, true); Sfx.Play("click"); return true; }
             if (id == "g:logo") { prefs.SkipLogo = !prefs.SkipLogo; prefs.Save(); Sfx.Play("click"); Msg(prefs.SkipLogo ? "Game intro skipped: the Jackbox logo video does not play when a pack starts." : "The game intro (Jackbox logo video) plays again.", true); return true; }
             if (id == "g:backup") { BackUp(); return true; }
@@ -1047,8 +1147,11 @@ namespace JackboxPartyLauncher
                 case "sfx": case "mus": return true; // handled while pressing and dragging
                 case "folder": ChooseGamesFolder(false); return true;
                 case "folder0": ChooseGamesFolder(true); return true;
-                case "music": ChooseMusic(false); return true;
-                case "music0": ChooseMusic(true); return true;
+                case "music":
+                    if (music != null && music.IsPlaylist) { prefs.MusicNoShuffle = !prefs.MusicNoShuffle; prefs.Save(); music.SetShuffle(!prefs.MusicNoShuffle); Sfx.Play("click"); Msg(prefs.MusicNoShuffle ? "Your mix plays in name order." : "Your mix plays shuffled.", true); }
+                    else ChooseMusic(false);
+                    return true;
+                case "music0": if (music != null && music.IsPlaylist) NextTrack(); else ChooseMusic(true); return true;
                 case "pad": prefs.PadStyle = int.Parse(parts[2]); toolCacheKey = null; break;
                 case "miss":
                     prefs.HideMissing = parts[2] == "1"; prefs.Save(); UpdateFilter();

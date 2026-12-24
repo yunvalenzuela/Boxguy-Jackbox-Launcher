@@ -236,6 +236,28 @@ namespace JackboxPartyLauncher
         bool HasMusic { get { return music != null && music.Available; } }
         // every kind of sound file Windows' own player can usually play (a file it cannot play is turned down when picked)
         static readonly string[] MusicTypes = { ".mp3", ".m4a", ".aac", ".mp4", ".wma", ".wav", ".flac", ".ogg", ".opus", ".aif", ".aiff" };
+        // data\music: a player's own mix, played as a playlist (shuffled unless turned off), ahead of any single music file
+        static string MusicDir { get { return Path.Combine(Paths.Data, "music"); } }
+        static List<string> MusicFolderTracks()
+        {
+            var l = new List<string>();
+            try { if (Directory.Exists(MusicDir)) foreach (var f in Directory.GetFiles(MusicDir)) if (MusicTypes.Contains(Path.GetExtension(f).ToLowerInvariant())) l.Add(f); } catch { }
+            return l;
+        }
+        Music MakeMusic()
+        {
+            var tr = MusicFolderTracks();
+            PlaylistOn = tr.Count > 0;
+            var m = PlaylistOn ? new Music(tr, !prefs.MusicNoShuffle) : new Music(MusicPath());
+            m.TrackChanged += t => { try { BeginInvoke(new Action(() => { if (musicOn && !hiddenForGame && musicSkipToast) ShowToast("\u266A " + t); musicSkipToast = false; settingsDirty = true; Invalidate(); })); } catch { } };
+            return m;
+        }
+        bool musicSkipToast; static bool PlaylistOn;
+        void NextTrack()
+        {
+            if (music == null || !music.IsPlaylist) { ShowToast("Put music in data\\music to make a playlist"); return; }
+            musicSkipToast = true; music.Next(); Sfx.Play("click");
+        }
         string MusicPath()
         {
             if (!string.IsNullOrEmpty(prefs.MusicFile) && File.Exists(Path.Combine(Paths.Data, prefs.MusicFile))) return Path.Combine(Paths.Data, prefs.MusicFile); // their pick
@@ -289,25 +311,41 @@ namespace JackboxPartyLauncher
         {
             string name = null;
             if (!reset)
-                using (var d = new OpenFileDialog { Title = "Pick the launcher music", Filter = "Music|" + string.Join(";", MusicTypes.Select(x => "*" + x)) + "|All files|*.*" })
+                using (var d = new OpenFileDialog { Title = "Pick the launcher music (several files make a mix)", Multiselect = true, Filter = "Music|" + string.Join(";", MusicTypes.Select(x => "*" + x)) + "|All files|*.*" })
                 {
                     if (d.ShowDialog(this) != DialogResult.OK) return;
+                    if (d.FileNames.Length > 1)
+                    {
+                        // several files: copied into data\music, which plays them as a shuffled mix
+                        int n = 0;
+                        try
+                        {
+                            Directory.CreateDirectory(MusicDir);
+                            foreach (var f in d.FileNames) if (MusicTypes.Contains(Path.GetExtension(f).ToLowerInvariant())) { File.Copy(f, Path.Combine(MusicDir, Path.GetFileName(f)), true); n++; }
+                        }
+                        catch (Exception ex) { Paths.Log(ex, "music folder copy"); }
+                        try { music.Close(); } catch { }
+                        music = MakeMusic(); music.Open();
+                        LayoutHeaderButtons(); DropLayers(); toolCacheKey = null;
+                        Msg(n > 0 ? n + " tracks added to your mix (in data\\music)." : "Those files could not be copied.", n > 0);
+                        return;
+                    }
                     try
                     {
                         // first a quick check that Windows can play it at all
                         var test = new Music(d.FileName); test.Open(); bool plays = test.Available; test.Close();
-                        if (!plays) { Msg("Windows cannot play " + Path.GetExtension(d.FileName).TrimStart('.').ToUpperInvariant() + " files here. MP3, M4A, WMA and WAV always work.", false); music = new Music(MusicPath()); music.Open(); return; }
+                        if (!plays) { Msg("Windows cannot play " + Path.GetExtension(d.FileName).TrimStart('.').ToUpperInvariant() + " files here. MP3, M4A, WMA and WAV always work.", false); music = MakeMusic(); music.Open(); return; }
                         // a copy goes into the data folder, so the music keeps working if the original moves
                         name = "music_custom" + Path.GetExtension(d.FileName).ToLowerInvariant();
                         foreach (var old in MusicTypes) { var of = Path.Combine(Paths.Data, "music_custom" + old); if (old != Path.GetExtension(name)) try { if (File.Exists(of)) File.Delete(of); } catch { } }
                         try { music.Close(); } catch { }
                         File.Copy(d.FileName, Path.Combine(Paths.Data, name), true);
                     }
-                    catch (Exception ex) { Paths.Log(ex, "music copy"); Msg("Could not copy that file.", false); music = new Music(MusicPath()); music.Open(); return; }
+                    catch (Exception ex) { Paths.Log(ex, "music copy"); Msg("Could not copy that file.", false); music = MakeMusic(); music.Open(); return; }
                 }
             try { music.Close(); } catch { }
             prefs.MusicFile = name; prefs.Save();
-            music = new Music(MusicPath()); music.Open();
+            music = MakeMusic(); music.Open();
             LayoutHeaderButtons(); DropLayers(); toolCacheKey = null;
             Msg(reset ? (HasMusic ? "Back to the original music." : "Music removed.") : HasMusic ? "New music set: " + Path.GetFileName(name) : "That file could not be played.", HasMusic || reset);
         }
@@ -335,7 +373,7 @@ namespace JackboxPartyLauncher
         }
 
         // state
-        readonly string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+        readonly string baseDir = Paths.Base;
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly Timer timer = new Timer { Interval = 10 };
         readonly PrivateFontCollection pfc = new PrivateFontCollection();
@@ -464,7 +502,7 @@ namespace JackboxPartyLauncher
             players = prefs.StartPlayers == 0 ? prefs.Players : prefs.StartPlayers < 0 ? 0 : prefs.StartPlayers;
             filter = prefs.LaunchFilter == 0 ? prefs.Filter : prefs.LaunchFilter - 1;
             Sfx.Volume = 1 - prefs.SfxCut / 100f; Music.Level = 1 - prefs.MusicCut / 100f;
-            music = new Music(MusicPath());
+            music = MakeMusic();
             Paths.Trace("  music opened: " + ctorSw.ElapsedMilliseconds + " ms");
             LayoutHeaderButtons();
             sortMode = prefs.Sort; sortAnim = sortMode; catSel.AddRange(prefs.Categories); catAll = prefs.CatAll;
@@ -580,7 +618,52 @@ namespace JackboxPartyLauncher
         // the whole text size on top squeezed the layout narrower than it is made for (a 16:9 screen at Chonky was
         // 946 wide instead of 1040, with a header taking half the height). There only half of it applies: Chonky
         // zooms 10%, Big 5%, Tiny 5% smaller, which keeps the layout at about its own width
-        float ZoomEff { get { return fullscreen || WindowState == FormWindowState.Maximized ? 1 + (ZoomK - 1) * 0.5f : ZoomK / winGrow; } }
+        float ZoomEff
+        {
+            get
+            {
+                float z = fullscreen || WindowState == FormWindowState.Maximized ? 1 + (ZoomK - 1) * 0.5f : ZoomK / winGrow;
+                return tvOn && (fullscreen || WindowState == FormWindowState.Maximized) ? Math.Max(z, 1.06f) : z; // TV layout: a touch bigger at full screen only (a window keeps its layout: any zoom there squeezes the toolbar)
+            }
+        }
+        // ---- TV layout (v1.3): made for the couch. Automatic: on as soon as a controller is used, off again after a
+        // click or a key press (only real presses: a bumped mouse does not flip the whole layout). Always / Never in Settings.
+        bool tvAuto;
+        bool tvOn { get { return prefs != null && (prefs.TvMode == 1 || (prefs.TvMode == 0 && tvAuto)); } }
+        void SetTvAuto(bool on)
+        {
+            if (tvAuto == on) return;
+            bool was = tvOn; tvAuto = on;
+            if (tvOn != was) { Paths.Trace("TV layout " + (tvOn ? "on" : "off")); ApplyTvMode(); }
+        }
+        void ApplySteamPlaytime(Dictionary<string, SteamPlaytime.Entry> st)
+        {
+            if (prefs.PlaySeconds == null) prefs.PlaySeconds = new Dictionary<string, int>();
+            if (prefs.LastPlayed == null) prefs.LastPlayed = new Dictionary<string, long>();
+            int changed = 0;
+            foreach (var p in packs)
+            {
+                string id = SteamInfo.AppId(p.Steam); SteamPlaytime.Entry e;
+                if (id == null || !st.TryGetValue(id, out e)) continue;
+                string k = FavKey(p, null); int had; prefs.PlaySeconds.TryGetValue(k, out had);
+                if (e.Minutes * 60 > had) { prefs.PlaySeconds[k] = e.Minutes * 60; changed++; }
+                if (e.LastUnix > 0 && !prefs.LastPlayed.ContainsKey(k)) prefs.LastPlayed[k] = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(e.LastUnix).Ticks;
+            }
+            if (changed > 0) { prefs.Save(); Paths.Trace("steam play time: " + changed + " packs filled in"); settingsDirty = true; }
+        }
+        void ApplyTvMode()
+        {
+            // like ApplyZoom, without changing the window's size: the same window, laid out bigger
+            if (layerSave != null) { BeginInvoke(new Action(ApplyTvMode)); return; }
+            if (fullscreen) { var scr = Screen.FromControl(this).Bounds; FitView(scr.Width, scr.Height); }
+            else FitView(ClientSize.Width, ClientSize.Height);
+            if (bgSharp != null) { bgSharp.Dispose(); bgSharp = null; }
+            iconRects = null; toolCacheKey = null; panelSnapStale = true;
+            RescaleCaches(); RelayoutWidth(); fittedSize = ClientSize;
+            if (!Detail) WarmTiles(150);
+            LayoutTextBoxes(); RepaintAll();
+            heavyAt = clock.Elapsed.TotalMilliseconds; FullFor(600); Invalidate();
+        }
         int MinH { get { return (int)Math.Floor(640 / ZoomEff); } }
         // while an edge is dragged with the graphics card on: everything keeps the size its pictures were made at,
         // the card stretches the frame to the window (rf), and the layout fills the new shape at every step
@@ -1020,6 +1103,36 @@ namespace JackboxPartyLauncher
         {
             base.OnShown(e);
             Paths.Trace("launcher shown");
+            if (!prefs.NoUpdateCheck)
+                new System.Threading.Thread(() =>
+                {
+                    System.Threading.Thread.Sleep(4000); // after the start has settled
+                    if (!GameList.Fetch()) return;
+                    try { BeginInvoke(new Action(() => { int before = packs.Length; RebuildPacks(false); int added = packs.Length - before; ShowToast(added > 0 ? "Game list updated: " + added + (added == 1 ? " new pack" : " new packs") + " known" : "Game list updated to " + GameList.Version); })); } catch { }
+                }) { IsBackground = true, Name = "game list" }.Start();
+            // Steam's own play time fills in the packs' totals (only upward), read off the UI thread
+            new System.Threading.Thread(() =>
+            {
+                System.Threading.Thread.Sleep(2500);
+                Dictionary<string, SteamPlaytime.Entry> st; try { st = SteamPlaytime.Read(); } catch (Exception ex) { Paths.Log(ex, "steam play time"); return; }
+                if (st.Count == 0) return;
+                try { BeginInvoke(new Action(() => ApplySteamPlaytime(st))); } catch { }
+            }) { IsBackground = true, Name = "steam play time" }.Start();
+            if (prefs.Discord) { var td = new Timer { Interval = 3000 }; td.Tick += delegate { td.Stop(); td.Dispose(); LauncherPresence(); }; td.Start(); }
+            if (prefs.PhoneRemote) try { ApplyPhoneRemote(); } catch (Exception ex) { Paths.Log(ex, "phone remote"); }
+            if (HasArg("--updated")) // a few seconds of drawing frames is the proof the new version works
+            {
+                var tu = new Timer { Interval = 5000 };
+                tu.Tick += delegate { tu.Stop(); tu.Dispose(); SayUpdateStarted(); Paths.Trace("update: this version started fine"); };
+                tu.Start();
+            }
+            if (HasArg("--rolledback"))
+            {
+                string v = ""; try { v = File.ReadAllText(UpdateFailedFile).Trim(); } catch { }
+                var tr = new Timer { Interval = 2500 };
+                tr.Tick += delegate { tr.Stop(); tr.Dispose(); ShowToast("The update" + (v.Length > 0 ? " to " + v : "") + " did not start, so this version was put back"); };
+                tr.Start();
+            }
             if (cardAutoOff) // said once, so it never looks like it turned itself off for no reason
             {
                 var tt = new Timer { Interval = 2500 };
@@ -1035,7 +1148,7 @@ namespace JackboxPartyLauncher
                 FitView(ClientSize.Width, ClientSize.Height);
                 iconRects = null; toolCacheKey = null; RescaleCaches(); RelayoutWidth();
             }
-            else if (ClientSize.Width > 50 && ClientSize.Height > 50 && (ZoomK != 1f || Math.Abs(ClientSize.Width - W * scale) > 1 || Math.Abs(ClientSize.Height - H * scale) > 1))
+            else if (ClientSize.Width > 50 && ClientSize.Height > 50 && (ZoomK != 1f || tvOn || Math.Abs(ClientSize.Width - W * scale) > 1 || Math.Abs(ClientSize.Height - H * scale) > 1))
             {
                 // the window Windows actually made is not quite the size asked for (its hidden frame for snapping
                 // can change it): fit the layout to the real window, so nothing (like the footer) ends up cut off

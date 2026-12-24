@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The starter: the exe that is released. It carries the .NET 10 launcher (built first, see build.bat):
+         dotnet publish Boxguy.csproj -c Release -o out\app
+         dotnet build tools\starter\Starter.csproj -c Release -o out
+       makes out\Boxguy Launcher for Jackbox.exe -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>Boxguy Launcher for Jackbox</AssemblyName>
+    <RootNamespace>BoxguyStarter</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <!-- the launcher's icon and version stamp (ProductName "Boxguy Launcher for Jackbox", version), which updates check -->
+    <Win32Resource>..\..\assets\version.res</Win32Resource>
+    <DebugType>none</DebugType>
+    <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
+    <AppExe Condition="'$(AppExe)' == ''">..\..\out\app\Boxguy Launcher for Jackbox.exe</AppExe>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Web.Extensions" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <EmbeddedResource Include="guy.png" LogicalName="guy.png" />
+    <EmbeddedResource Include="..\..\assets\fonts\supria_Bold.ttf" LogicalName="supria_Bold.ttf" />
+    <EmbeddedResource Include="..\..\assets\fonts\supria_Black.ttf" LogicalName="supria_Black.ttf" />
+    <EmbeddedResource Include="$(AppExe)" LogicalName="app.exe" />
+  </ItemGroup>
+  <Target Name="NeedApp" BeforeTargets="BeforeBuild" Condition="!Exists('$(AppExe)')">
+    <Error Text="Build the launcher first: dotnet publish Boxguy.csproj -c Release -o out\app" />
+  </Target>
+</Project>

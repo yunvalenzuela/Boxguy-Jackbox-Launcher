@@ -97,7 +97,9 @@ namespace JackboxPartyLauncher
         // pictures for tiles are made from a smaller copy of each piece of art, loaded once and kept
         // in a bounded LRU cache so scrolling through 100+ games never bloats RAM
         sealed class ArtEntry { public Bitmap Bmp; public long Used; }
-        const int MaxArtSrc = 36;
+        // how many pieces of art stay loaded: about eight rows of tiles at the current number of columns (v1.3; it was a
+        // fixed 36, which made a wide Games view reload pictures from disk while scrolling), never under 30 or over 80
+        static int MaxArtSrc = 36;
         static long artClock;
         static readonly Dictionary<string, ArtEntry> artSrc = new Dictionary<string, ArtEntry>(StringComparer.OrdinalIgnoreCase);
         internal static Bitmap LoadArtSource(string path)
@@ -1227,6 +1229,7 @@ namespace JackboxPartyLauncher
                 }
             if (bestW >= stdW * 0.97f) { Cols = best; GapX = bestGap; tgtW = RecalcW(best, bestGap, n, availW, availH, capH, maxW); }
             else { Cols = stdCols; GapX = 22; tgtW = stdW; }
+            MaxArtSrc = Math.Max(30, Math.Min(80, Cols * 8));
         }
         float RecalcW(int c, float gap, int n, float availW, float availH, float capH, float maxW)
         {

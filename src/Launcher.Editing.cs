@@ -21,7 +21,7 @@ namespace JackboxPartyLauncher
             if (importing) return;
             var names = new List<string>();
             foreach (var p in packs) foreach (var gm in p.Games) names.Add(gm.Name);
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string baseDir = Paths.Base;
             importing = true;
             var th = new System.Threading.Thread(() =>
             {

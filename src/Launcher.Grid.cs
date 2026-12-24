@@ -21,6 +21,12 @@ namespace JackboxPartyLauncher
         int recBuiltFor, recRedo; // how many picks the row was made for, and how deep the passes that pick it again go (see UpdateFilter)
         readonly int recSeed = Environment.TickCount;
         double RecJitter(string key) { unchecked { int h = recSeed; foreach (char c in key) h = h * 31 + c; return new Random(h).NextDouble(); } }
+        // played at least twice, but not in the last three weeks
+        bool Forgotten(string key)
+        {
+            int n; long t;
+            return prefs.Plays != null && prefs.Plays.TryGetValue(key, out n) && n >= 2 && prefs.LastPlayed != null && prefs.LastPlayed.TryGetValue(key, out t) && t < DateTime.UtcNow.AddDays(-21).Ticks;
+        }
         void UpdateRecs()
         {
             var cands = new List<Item>(); var lately = new List<Item>();
@@ -35,7 +41,8 @@ namespace JackboxPartyLauncher
             double maxPop = Math.Max(1, cands.Count > 0 ? cands.Max(c => PopScore(c)) : 1);
             // what players play the most (by time, from the play history) leans the row toward those categories
             var aff = TagAffinity();
-            var ranked = cands.OrderByDescending(c => PopScore(c) / maxPop * 0.55 + (IsFav(c.FavKey) ? 0.25 : 0) + GameAffinity(aff, c.G) * 0.3 + RecJitter(c.FavKey) * 0.45).ToList();
+            // v1.3: games the room played a few times but not for three weeks get a nudge back up (forgotten favorites)
+            var ranked = cands.OrderByDescending(c => PopScore(c) / maxPop * 0.55 + (IsFav(c.FavKey) ? 0.25 : 0) + GameAffinity(aff, c.G) * 0.3 + RecJitter(c.FavKey) * 0.45 + (Forgotten(c.FavKey) ? 0.25 : 0)).ToList();
             var picks = new List<Item>(); var usedPacks = new HashSet<int>();
             var usedSeries = new HashSet<string>(); var catCount = new Dictionary<string, int>();
             Func<Item, string> cat = c => c.G.Tags.Length > 0 ? c.G.Tags[0] : "";
@@ -204,6 +211,7 @@ namespace JackboxPartyLauncher
             foreach (var k in playingKeys) { int had; prefs.PlaySeconds.TryGetValue(k, out had); prefs.PlaySeconds[k] = had + secs; }
             if (prefs.Sessions == null) prefs.Sessions = new List<PlaySession>();
             prefs.Sessions.Add(new PlaySession { K = playingKeys[0], T = playStart.Ticks, S = secs });
+            if (secs >= 60 && !string.IsNullOrEmpty(playingName)) OfferWinners(playingKeys[0], playingName);
             if (prefs.Sessions.Count > 3000) prefs.Sessions.RemoveRange(0, prefs.Sessions.Count - 3000);
             playingKeys = null;
             prefs.Save();
@@ -224,6 +232,7 @@ namespace JackboxPartyLauncher
 
         void RememberPlayed(Pack p, Game g)
         {
+            if (prefs.Discord) try { presenceSig = null; var dg = g ?? (IsStandalone(p) && p.Games.Length > 0 ? p.Games[0] : null); DiscordPresence.Set(dg != null ? dg.Name : p.Name, dg == null ? "In the pack menu" : IsStandalone(p) ? "Jackbox Games" : ShortPack(p), DateTime.UtcNow); } catch { }
             if (g == null && IsStandalone(p)) { string gk = FavKey(p, p.Games[0]); prefs.Recent.Remove(gk); prefs.Recent.Insert(0, gk); } // shows in Recent games too
             string key = FavKey(p, g);
             prefs.Recent.Remove(key);
@@ -425,6 +434,13 @@ namespace JackboxPartyLauncher
             for (int i = 0; i < n; i++) slotOf[i] = -1;
             for (int s = 0; s < visible.Count; s++) { int idx = visible[s]; if (idx >= 0 && idx < n) slotOf[idx] = s; }
         }
+        // on battery power (a laptop unplugged)? Asked of Windows every few seconds, not every frame
+        bool onBattery; double batteryAt = -1e9;
+        bool OnBattery(double now)
+        {
+            if (now - batteryAt > 5000) { batteryAt = now; try { onBattery = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline; } catch { onBattery = false; } }
+            return onBattery;
+        }
         int SlotOf(int i) { return slotOf != null && i >= 0 && i < slotOf.Length ? slotOf[i] : visible.IndexOf(i); }
 
         // Rows are centered, so a short last row sits in the middle instead of hanging left (see LayoutSlots)
@@ -483,7 +499,10 @@ namespace JackboxPartyLauncher
             Ease(ref settingsAnim, settingsOpen ? 1f : 0f, Rate(dt, settingsOpen ? 12f : 9.5f), 0.001f);
             float setLow = card != null ? 0.004f : 0.04f, setHigh = card != null ? 0.996f : 0.985f;
             if (!settingsOpen && settingsAnim < setLow) settingsAnim = 0f; else if (settingsOpen && settingsAnim > setHigh) settingsAnim = 1f; // smooth complete fade on GPU; trim tail on CPU
-            if (wasSettingsMoving && !settingsOpen && settingsAnim == 0f) { DropSnapshot(); Invalidate(); }
+            // the whole window is redrawn for as long as Settings is still sliding away, and once more when it is gone:
+            // the closing slide outlasted the short full redraw and left a strip of the panel's top on the main screen
+            if (wasSettingsMoving && !settingsOpen) FullFor(150);
+            if (wasSettingsMoving && !settingsOpen && settingsAnim == 0f) { DropSnapshot(); FullFor(250); Invalidate(); }
             gearSpin += dt * (40f + 260f * gearHover);
             { bool m0 = moving; moving = false; Ease(ref gearHover, overGear ? 1f : 0f, HoverK(k), 0.003f); moving = m0; }
             bool settingsMoving = false;
@@ -674,7 +693,19 @@ namespace JackboxPartyLauncher
                 bool bgWin = Form.ActiveForm != this;
                 if (!bgWin)
                 {
-                    idleCalm = false; lastBusyAt = now;
+                    // in front: the monitor's full refresh rate, so the bulbs and confetti stay smooth. Only on battery or
+                    // with Fewer animations on does it drop to about 30 frames a second once just the decoration moves
+                    // (nothing touched for 1.5 s), to spare a laptop's battery and fan. (Behind other windows it is slower anyway.)
+                    bool calmNow = (OnBattery(now) || prefs.LessMotion) && partial && dirtyRects.Count == 0 && !headerChanged && !HeaderHoverMoving && !tileLookChanged && !dirtyToolbar
+                                   && !dirtyScrollbar && !dirtyToast && !moving && !settingsMoving && guyCalm && now - lastBusyAt > 1500;
+                    if (calmNow)
+                    {
+                        idleCalm = true;
+                        if (now - lastIdlePaint < 33) return;
+                        ClearDirty(); lastIdlePaint = now; Invalidate(); return;
+                    }
+                    idleCalm = false;
+                    if (!partial || moving || settingsMoving || !guyCalm) lastBusyAt = now;
                     ClearDirty();
                     lastIdlePaint = now;
                     Invalidate();

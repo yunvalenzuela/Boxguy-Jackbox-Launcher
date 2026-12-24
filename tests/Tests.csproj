@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- the launcher code plus Tests.cs, as a console program that prints PASS or FAIL for each check (tests\run-tests.cmd) -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Tests</AssemblyName>
+    <RootNamespace>JackboxPartyLauncher</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <StartupObject>JackboxPartyLauncher.TestRunner</StartupObject>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <NoWarn>CS0162;CS0168;CS0219;CS0414;CS0649;CS0169;CS0618;SYSLIB0014;CA1416;CA2022;IL3000;WFO1000;WFAC010</NoWarn>
+  </PropertyGroup>
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\src\*.cs" />
+    <Compile Include="Tests.cs" />
+  </ItemGroup>
+</Project>

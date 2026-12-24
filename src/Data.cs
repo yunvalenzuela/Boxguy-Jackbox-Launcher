@@ -123,6 +123,8 @@ namespace JackboxPartyLauncher
             {"youdontknowjackheadrush", new object[]{"Trivia",1,3,0}}, {"youdontknowjack", new object[]{"Trivia",1,2,0}},
         };
 
+        // a game from the downloaded game list (GameList.cs): known like the built-in ones from now on
+        public static void AddInfo(string norm, string genre, int min, int max, int minutes) { if (!info.ContainsKey(norm)) info[norm] = new object[] { genre ?? "", min, max, minutes }; }
         public static void Apply(Game g)
         {
             object[] v;
@@ -389,6 +391,8 @@ namespace JackboxPartyLauncher
         [DataMember] public bool Hidden;       // hidden from the grid (built-in packs, and packs or games players added)
     }
     [DataContract] class CatalogFile { [DataMember] public List<CustomPack> Packs; }
+    [DataContract] class WinRecord { [DataMember] public long T; [DataMember] public string K; [DataMember] public List<string> R; } // who won (v1.3): when (UTC ticks), the game, each round's winners joined by commas
+    [DataContract] class SavedQueue { [DataMember] public string Name; [DataMember] public List<string> Keys = new List<string>(); } // a queue kept by name (v1.3)
     [DataContract] class PlaySession { [DataMember] public string K; [DataMember] public long T; [DataMember] public int S; } // game key, start (UTC ticks), seconds
     // one file with everything the launcher keeps about players (not covers or music): Back up and Restore in Stats
     [DataContract] class BackupFile
@@ -778,7 +782,21 @@ namespace JackboxPartyLauncher
 
     static class Paths
     {
-        public static readonly string Base = AppDomain.CurrentDomain.BaseDirectory;
+        // the launcher's folder: where its exe sits. The exe people run is the starter (v1.3), which keeps the .NET 10
+        // launcher in data\app and tells it the real folder; started from data\app by hand, it finds it too.
+        public static readonly string Base = FindBase();
+        static string FindBase()
+        {
+            string b = null;
+            try { b = Environment.GetEnvironmentVariable("BOXGUY_HOME"); } catch { }
+            if (string.IsNullOrEmpty(b) || !Directory.Exists(b))
+            {
+                b = AppDomain.CurrentDomain.BaseDirectory;
+                var t = b.TrimEnd('\\', '/');
+                if (t.EndsWith(Path.DirectorySeparatorChar + "data" + Path.DirectorySeparatorChar + "app", StringComparison.OrdinalIgnoreCase)) b = Path.GetDirectoryName(Path.GetDirectoryName(t));
+            }
+            return b.EndsWith(Path.DirectorySeparatorChar.ToString()) ? b : b + Path.DirectorySeparatorChar;
+        }
         static string data;
         public static string Data
         {
@@ -848,13 +866,13 @@ namespace JackboxPartyLauncher
         }
 
         // data\startup.log: one line per startup step, rewritten on every start
-        static bool traceStarted;
+        static bool traceStarted; static readonly object traceLock = new object();
         public static void Trace(string step)
         {
-            try
+            lock (traceLock) try // threads can write at the same time (downloads run side by side)
             {
                 string line = DateTime.Now.ToString("HH:mm:ss.fff") + "  " + step + "\r\n";
-                if (!traceStarted) { traceStarted = true; File.WriteAllText(Path.Combine(Data, "startup.log"), "Boxguy Launcher " + Assembly.GetExecutingAssembly().GetName().Version + ", " + Environment.OSVersion + ", " + (Environment.Is64BitProcess ? "64-bit" : "32-bit") + "\r\n" + line); }
+                if (!traceStarted) { traceStarted = true; File.WriteAllText(Path.Combine(Data, "startup.log"), "Boxguy Launcher " + Assembly.GetExecutingAssembly().GetName().Version + " (.NET " + Environment.Version + "), " + Environment.OSVersion + ", " + (Environment.Is64BitProcess ? "64-bit" : "32-bit") + "\r\n" + line); }
                 else File.AppendAllText(Path.Combine(Data, "startup.log"), line);
             }
             catch { }
@@ -863,7 +881,7 @@ namespace JackboxPartyLauncher
         static int logged;
         public static void Log(Exception ex, string where)
         {
-            try
+            lock (traceLock) try
             {
                 if (logged++ > 20) return; // never flood the disk
                 File.AppendAllText(CrashLog, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  [" + where + "]\r\n" + ex + "\r\n\r\n");
@@ -901,6 +919,12 @@ namespace JackboxPartyLauncher
         [DataMember] public int TextSize; // 0 normal, 1 big, 2 chonky, 3 tiny: how far the whole launcher is zoomed (see ZoomK)
         [DataMember] public bool TourDone; // the first-start tour of the main screen was finished or skipped
         [DataMember] public bool WelcomeDone; [DataMember] public string SeenVersion; [IgnoreDataMember] public bool Fresh; // first run: no settings file yet
+        [DataMember] public bool Discord = true; // show the launcher and the game being played on the player's Discord profile (v1.3, on unless turned off)
+        [DataMember] public bool DiscordChosen; // the player turned Show on Discord on or off themselves; until then it is on
+        [DataMember] public int TvMode; // controller layout (v1.3): 0 automatic when a controller is used, 1 always, 2 never
+        [DataMember] public bool PhoneRemote; // the phone remote page stays open while the launcher runs (v1.3)
+        [DataMember] public List<WinRecord> Wins = new List<WinRecord>();
+        [DataMember] public List<SavedQueue> SavedQueues = new List<SavedQueue>(); // queues saved by name, loaded back in one click
         [DataMember] public List<string> Queue = new List<string>(); // game night queue: games lined up to play next, in order
         [DataMember] public bool NoUpdateCheck; // "A new version is out": checked on GitHub each time the launcher opens, unless turned off
         [DataMember] public long UpdateCheckedAt; [DataMember] public string UpdateSeen, UpdateUrl, UpdateExe, UpdateOffered, UpdateTitle, UpdateNotes; // UpdateTitle / UpdateNotes: the release's name and its first highlights; // UpdateExe: the release's exe to download; UpdateOffered: the version the update card last offered // when it last looked, the newest version it found, and its page
@@ -932,6 +956,7 @@ namespace JackboxPartyLauncher
         [DataMember] public string MusicFile;   // the launcher's music (empty: data\music.mp3)
         [DataMember] public int GameCols; // tiles across in the games view (0 = automatic)
         [DataMember] public bool MusicOff;
+        [DataMember] public bool MusicNoShuffle; // data\music plays in name order instead of shuffled (v1.3)
 
         public static Prefs Load()
         {
@@ -951,6 +976,7 @@ namespace JackboxPartyLauncher
                             if (p.AutoSeen == null) p.AutoSeen = new List<string>();
                             p.Sort = Math.Max(0, Math.Min(3, p.Sort));
                             if (!p.SortDefaulted) { p.Sort = 2; p.SortDefaulted = true; } // Popular is the default now
+                            if (!p.DiscordChosen) p.Discord = true; // on by default (a v1.2 settings file has no such setting)
                             p.Players = Math.Max(0, Math.Min(16, p.Players));
                             p.Filter = Math.Max(0, Math.Min(2, p.Filter));
                             return p;
@@ -975,6 +1001,8 @@ namespace JackboxPartyLauncher
             // sessions still inside prefs.json: from before 1.2, or added by 1.1 run again after 1.2 had moved the
             // history out (1.1 does not know the file). They are kept and joined with the file below, never lost
             if (Sessions == null) Sessions = new List<PlaySession>();
+            if (SavedQueues == null) SavedQueues = new List<SavedQueue>();
+            if (Wins == null) Wins = new List<WinRecord>();
             if (!File.Exists(SessionsFile)) { sessionsReady = true; return; }
             new System.Threading.Thread(() =>
             {
@@ -1048,6 +1076,13 @@ namespace JackboxPartyLauncher
         }
 
         public static Pack[] All()
+        {
+            var b = Builtin();
+            if (GameList.Current == null) return b;
+            var keys = new HashSet<string>(b.Select(x => x.BuiltinKey));
+            return b.Concat(GameList.ExtraPacks(keys)).ToArray(); // packs from the downloaded game list (v1.3)
+        }
+        static Pack[] Builtin()
         {
             return new[] {
                 P("The Jackbox Party Pack", "Party Pack 1", "1", "The Jackbox Party Pack.exe", "https://store.steampowered.com/app/331670/",

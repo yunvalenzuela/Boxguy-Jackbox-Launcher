@@ -168,7 +168,7 @@ namespace JackboxPartyLauncher
         static bool IsLauncherExe(string fileName)
         {
             string n = (fileName ?? "").ToLowerInvariant();
-            string me = ""; try { me = Path.GetFileName(Application.ExecutablePath).ToLowerInvariant(); } catch { }
+            string me = ""; try { me = Path.GetFileName(ExePathNow).ToLowerInvariant(); } catch { }
             return n.Contains("launcher") || n == me;
         }
 
@@ -316,8 +316,7 @@ namespace JackboxPartyLauncher
                     // details from the public Steam store (an exe found without Steam is matched by name through Steam's search)
                     if (found.Count > 0)
                     {
-                        try { System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072; } catch { }
-                        using (var wc = new System.Net.WebClient { Encoding = Encoding.UTF8 })
+                        using (var wc = new WebGet())
                             foreach (var fp in found)
                             {
                                 try
@@ -491,17 +490,17 @@ namespace JackboxPartyLauncher
             var ui = this;
             System.Threading.ThreadPool.QueueUserWorkItem(_ =>
             {
-                int got = 0;
-                try { System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072; } catch { }
-                foreach (var kv in ids)
+                int got = 0; bool offline = false;
+                // up to four packs at once over the shared connections (each pack tries a few addresses in turn)
+                System.Threading.Tasks.Parallel.ForEach(ids, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 4 }, (kv, loop) =>
                 {
                     string id = kv.Key;
                     // Steam's own sharper copy already on this PC: no download needed
                     string local = LocalSteamHeader(id, 900);
-                    if (local != null) { try { File.Copy(local, HdCoverFile(id), true); got++; Paths.Trace("HD cover for " + kv.Value + ": from Steam on this PC"); continue; } catch { } }
+                    if (local != null) { try { File.Copy(local, HdCoverFile(id), true); System.Threading.Interlocked.Increment(ref got); Paths.Trace("HD cover for " + kv.Value + ": from Steam on this PC"); return; } catch { } }
                     try
                     {
-                        using (var wc = new System.Net.WebClient { Encoding = Encoding.UTF8 })
+                        using (var wc = new WebGet())
                         {
                             // the store's own address for the header (newer packs keep it under a changing folder name)
                             var bases = new List<string>(); bool reached = false;
@@ -532,13 +531,13 @@ namespace JackboxPartyLauncher
                                     }
                                     catch { } // not there: try the next
                                 }
-                            if (best != null) { File.WriteAllBytes(HdCoverFile(id), best); got++; Paths.Trace("HD cover for " + kv.Value + ": " + from); }
+                            if (best != null) { File.WriteAllBytes(HdCoverFile(id), best); System.Threading.Interlocked.Increment(ref got); Paths.Trace("HD cover for " + kv.Value + ": " + from); }
                             else if (reached) { Paths.Trace("HD cover for " + kv.Value + ": Steam has no larger header, the built-in one stays"); try { File.WriteAllText(HdCoverFile(id) + ".none", ""); } catch { } }
-                            else { Paths.Trace("HD covers: Steam could not be reached, tried again next time"); break; }
+                            else { if (!offline) { offline = true; Paths.Trace("HD covers: Steam could not be reached, tried again next time"); } loop.Stop(); }
                         }
                     }
                     catch (Exception ex) { Paths.Log(ex, "HD cover " + id); }
-                }
+                });
                 if (got > 0) try { ui.BeginInvoke((Action)(() => { Paths.Trace("HD covers: " + got + " new"); RebuildPacks(false); })); } catch { }
             });
         }

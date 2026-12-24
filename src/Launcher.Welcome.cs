@@ -244,7 +244,7 @@ namespace JackboxPartyLauncher
             if (v == null || v != MyVer || string.IsNullOrEmpty(prefs.UpdateNotes)) return null;
             string title = prefs.UpdateTitle;
             if (title != null) { var tc = title.IndexOf(':'); if (tc > 0 && Ver(title.Substring(0, tc)) != null) title = title.Substring(tc + 1).Trim(); if (title.Length == 0 || Ver(title) != null) title = null; }
-            var items = prefs.UpdateNotes.Split('\n').Take(6).Select(n => { int c = n.IndexOf(": "); if (!(c > 0 && c < 40)) return new[] { n, "" }; string d = n.Substring(c + 2); if (d.Length > 0) d = char.ToUpper(d[0]) + d.Substring(1); return new[] { n.Substring(0, c), d }; }).ToArray();
+            var items = prefs.UpdateNotes.Split('\n').Take(7).Select(n => { int c = n.IndexOf(": "); if (!(c > 0 && c < 40)) return new[] { n, "" }; string d = n.Substring(c + 2); if (d.Length > 0) d = char.ToUpper(d[0]) + d.Substring(1); return new[] { n.Substring(0, c), d }; }).ToArray();
             return new KeyValuePair<string, string[][]>(title, items);
         }
         bool whatsNewAfter; // the welcome pages first, then "What's new" (people updating from v1.1 or older)
@@ -295,7 +295,7 @@ namespace JackboxPartyLauncher
         void DrawWelcome(Gfx g)
         {
             if (welcPage < 0) return;
-            if (whatsNew) { var rn = ReleaseItemsForThisVersion(); int ni = rn.HasValue ? rn.Value.Value.Length : 6; welcH = Math.Min(H - 28, 104 + ni * (fChip.LineH + fCaption2.LineH + 8) + 86); }
+            if (whatsNew) { var rn = ReleaseItemsForThisVersion(); int ni = rn.HasValue ? rn.Value.Value.Length : 7; welcH = Math.Min(H - 28, 104 + ni * (fChip.LineH + fCaption2.LineH + 8) + 86); }
             else welcH = welcHs[Math.Max(0, Math.Min(WelcPages - 1, welcPage))];
             float a = Draw.EaseOut(Draw.Clamp01((float)(clock.Elapsed.TotalMilliseconds - welcAt) / CardInMs));
             DrawDim(g, a);
@@ -318,15 +318,16 @@ namespace JackboxPartyLauncher
                 // otherwise the list built into this version
                 var relN = ReleaseItemsForThisVersion();
                 line("WHAT'S NEW IN v" + MyVer.Major + "." + MyVer.Minor, box.Y + 22, C.Yellow, fLabel);
-                line(relN.HasValue && relN.Value.Key != null ? relN.Value.Key : "The Game Night & Themes Update", box.Y + 46, Color.White, fDetailTitle);
+                line(relN.HasValue && relN.Value.Key != null ? relN.Value.Key : ".NET 10 & Couch Update", box.Y + 46, Color.White, fDetailTitle);
                 var items = relN.HasValue ? relN.Value.Value : new[] {
-                    // the same six highlights as the top of the v1.2.0 release notes on GitHub
-                    new[] { "Vote from phones", "Everyone scans a code, suggests games, then votes. Ctrl + P, or hold Y." },
-                    new[] { "Themes", "13 looks with their own lettering, buttons and sounds. Flip through them in Settings, Themes." },
-                    new[] { "Game night queue", "Line games up, and the next is offered when one closes. Ctrl + Q, or hold X." },
-                    new[] { "Pack pages", "A new layout with your history, your most played game and a dice for the pack." },
-                    new[] { "Launcher size", "Everything from Tiny to Chonky, in Settings. A window grows with it." },
-                    new[] { "Tonight's recap", "A card that sums up the night, ready to save as a picture. Ctrl + T." } };
+                    // the same seven highlights as the top of the v1.3.0 release notes on GitHub
+                    new[] { "Now on .NET 10", "Faster and ready for the future. Needs the free .NET 10 Desktop Runtime." },
+                    new[] { "Phone remote", "Scan a QR code and drive the launcher from your phone. Settings, General." },
+                    new[] { "TV layout", "Controller hints and a slightly bigger full screen, on by itself with a controller." },
+                    new[] { "Names and vetoes", "Phones join the vote with a name, and each can veto one game a round." },
+                    new[] { "Who won?", "Tap the winners after a game. The recap crowns the champion of the night." },
+                    new[] { "Playlists", "Ready-made and saved queues, one click from the queue card." },
+                    new[] { "Discord Rich Presence", "Friends see your game night: what is next, and what you play." } };
                 float y = box.Y + 104;
                 foreach (var it in items)
                 {

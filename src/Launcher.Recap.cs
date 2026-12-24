@@ -18,7 +18,7 @@ namespace JackboxPartyLauncher
         // ---- tonight's recap: when players leave after a few games, a card sums up the night (and can be saved as a picture)
         bool recapOpen, recapShown, recapQuit; double recapAt; int recapSel; int recapOver = -1; string recapSaved;
         class RecapGame { public Item It; public int Plays, Secs; }
-        List<RecapGame> recapGames = new List<RecapGame>(); int recapSecs, recapPlays; DateTime recapDay;
+        List<RecapGame> recapGames = new List<RecapGame>(); int recapSecs, recapPlays; DateTime recapDay; List<KeyValuePair<string, int>> recapWins;
         // the card on screen: the poster itself on the left (what SAVE PICTURE saves), the buttons on the right
         const float recapH = 548, PosterW = 540, PosterH = 675, PosterShowW = 400; // the poster: 4 by 5, like a feed post (1080 x 1350 saved)
         static RectangleF RecapBox { get { return new RectangleF((W - 690) / 2f, Math.Max(12, (H - recapH) / 2f), 690, recapH); } }
@@ -50,6 +50,7 @@ namespace JackboxPartyLauncher
             }
             recapGames = recapGames.OrderByDescending(x => x.Secs).ThenByDescending(x => x.Plays).ToList();
             recapDay = new DateTime(night[night.Count - 1].T, DateTimeKind.Utc).ToLocalTime();
+            recapWins = WinsSince(night[night.Count - 1].T); // who won tonight (v1.3), from the Who won? card
             return recapPlays >= 1;
         }
         void OpenRecap(bool fromQuit)
@@ -161,6 +162,15 @@ namespace JackboxPartyLauncher
                     using (var b = new SolidBrush(C.A(C.Panel, 0.88f))) g.FillPath(b, p);
                     using (var pen = new Pen(C.A(scol[i], 0.5f), 1.5f)) g.DrawPath(pen, p);
                 }
+                if (i == 2 && recapWins != null)
+                {
+                    // the night's champion takes the third tile: most wins (ties share the crown)
+                    int best = recapWins[0].Value; var champs = recapWins.Where(kv => kv.Value == best).Select(kv => kv.Key.ToUpperInvariant()).ToList();
+                    string nm = champs.Count == 1 ? champs[0] : champs.Count + " CHAMPS";
+                    Draw.CenterFit(g, fPlay, nm, r.Width - 16, scol[i], new RectangleF(r.X + 8, r.Y + 10, r.Width - 16, 40));
+                    Draw.Center(g, fCaption2, (champs.Count > 1 ? "champions, " : "champion, ") + best + (best == 1 ? " win" : " wins") + (champs.Count > 1 ? " each" : ""), C.Soft, new RectangleF(r.X, r.Y + 52, r.Width, 18));
+                    continue;
+                }
                 Draw.Center(g, fPlay, stats[i][0], scol[i], new RectangleF(r.X, r.Y + 10, r.Width, 40));
                 Draw.Center(g, fCaption2, stats[i][1], C.Soft, new RectangleF(r.X, r.Y + 52, r.Width, 18));
             }
@@ -203,7 +213,7 @@ namespace JackboxPartyLauncher
             }
             // the poster, made once at the size it is shown
             var pr = PosterR(box);
-            string key = scale.ToString("0.0000") + "|" + prefs.Theme + "|" + recapPlays + "|" + recapSecs;
+            string key = scale.ToString("0.0000") + "|" + prefs.Theme + "|" + recapPlays + "|" + recapSecs + "|" + (recapWins == null ? 0 : recapWins.Sum(kv => kv.Value));
             if (posterBmp == null || posterKey != key) { if (posterBmp != null) posterBmp.Dispose(); posterBmp = RenderPoster(scale * PosterShowW / PosterW); posterKey = key; }
             using (var sp = Draw.RR(new RectangleF(pr.X, pr.Y + 6, pr.Width, pr.Height), 12)) using (var sb = new SolidBrush(Color.FromArgb((int)(120 * a), 0, 0, 0))) g.FillPath(sb, sp);
             {

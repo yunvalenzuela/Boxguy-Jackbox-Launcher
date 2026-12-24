@@ -1,8 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <!--
+    .NET 10, one small exe. Needs the .NET Desktop Runtime 10 or newer (x64) on the PC.
+      dotnet publish Boxguy.csproj -c Release -o out\app   (then tools\starter packs it into the released exe; see build.bat)
+  -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net48</TargetFramework>
     <AssemblyName>Boxguy Launcher for Jackbox</AssemblyName>
     <RootNamespace>JackboxPartyLauncher</RootNamespace>
     <LangVersion>latest</LangVersion>
@@ -13,16 +16,32 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <EnableDefaultEmbeddedResourceItems>false</EnableDefaultEmbeddedResourceItems>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
-    <NoWarn>CS0162;CS0168;CS0219;CS0414;CS0649;CS0169</NoWarn>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <NoWarn>CS0162;CS0168;CS0219;CS0414;CS0649;CS0169;SYSLIB0014;SYSLIB0006;CA1416;WFO1000;WFAC010;IL3000</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <!-- small exe: the .NET runtime is not inside it; the code and pictures are, in one file -->
+    <SelfContained>false</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <!-- runs on .NET 10, or on a newer .NET when 10 is not installed -->
+    <RollForward>Major</RollForward>
+    <!-- not compiled ahead of time: measured, it started under 0.1 s sooner but made the exe 40% bigger -->
+    <PublishReadyToRun>false</PublishReadyToRun>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+    <TieredPGO>true</TieredPGO>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <DebugType>none</DebugType>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="src\*.cs" />
-    <Reference Include="System.Windows.Forms" />
-    <Reference Include="System.Drawing" />
-    <Reference Include="System.Runtime.Serialization" />
-    <!-- lets the .NET SDK build for .NET Framework 4.8 without installing Visual Studio -->
-    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 
   <!-- pictures that are part of the project -->
@@ -36,6 +55,7 @@
   <ItemGroup>
     <EmbeddedResource Include="assets\covers\*.*" LogicalName="%(Filename).png" />
     <EmbeddedResource Include="assets\fonts\*.ttf" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="assets\fonts\*.woff2" LogicalName="%(Filename)%(Extension)" />
     <EmbeddedResource Include="assets\music.m4a" LogicalName="music.m4a" />
   </ItemGroup>
 

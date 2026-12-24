@@ -202,6 +202,8 @@ namespace JackboxPartyLauncher
         static string Norm(string s) { return Search.Norm(s); }
 
         // returns how many game pictures were written
+        // a stream can hand back fewer bytes than asked for; keep reading until all of them are in
+        static void ReadFull(Stream s, byte[] buf, int count) { int got = 0, n; while (got < count && (n = s.Read(buf, got, count - got)) > 0) got += n; if (got < count) throw new InvalidDataException("the file ended early"); }
         public static int Import(string asar, List<string> ourGames)
         {
             Directory.CreateDirectory(ArtDir);
@@ -209,10 +211,10 @@ namespace JackboxPartyLauncher
             using (var fs = new FileStream(asar, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             {
                 var head = new byte[16];
-                fs.Read(head, 0, 16);
+                ReadFull(fs, head, 16);
                 long hs = BitConverter.ToUInt32(head, 4), jl = BitConverter.ToUInt32(head, 12);
                 if (jl <= 0 || jl > 50000000) throw new InvalidDataException("not an app.asar file");
-                var hj = new byte[jl]; fs.Read(hj, 0, (int)jl);
+                var hj = new byte[jl]; ReadFull(fs, hj, (int)jl);
                 string header = Encoding.UTF8.GetString(hj);
                 long dataBase = 8 + hs;
                 Func<string, byte[]> file = name =>
